@@ -1,0 +1,28 @@
+{
+  "name": "t4g-news",
+  "version": "1.0.0",
+  "private": true,
+  "description": "T4G News (Tools4GenZ News) — AI-Assisted Digital News & Media Platform on Cloudflare + Google Gemini API",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace=apps/web run dev",
+    "dev:worker": "npm --workspace=apps/news-worker run dev",
+    "build": "npm --workspace=apps/web run build",
+    "typecheck": "tsc --noEmit -p tsconfig.base.json",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply t4g-news-db --local --config apps/web/wrangler.toml",
+    "db:migrate:remote": "wrangler d1 migrations apply t4g-news-db --remote --config apps/web/wrangler.toml",
+    "deploy:web": "npm --workspace=apps/web run deploy",
+    "deploy:worker": "npm --workspace=apps/news-worker run deploy",
+    "deploy:all": "npm run db:migrate:remote && npm run deploy:worker && npm run deploy:web"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250501.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1",
+    "wrangler": "^4.14.0"
+  }
+}

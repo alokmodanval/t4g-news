@@ -1,0 +1,25 @@
+name: CI — Typecheck, Test & Secret Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check for accidental committed secrets
+        run: |
+          if git grep -IlE 'AIza[[:alnum:]_-]{35}|gsk_[[:alnum:]]{20,}|gh[pousr]_[[:alnum:]]{30,}|github_pat_[[:alnum:]_]{50,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' -- . ':!.github/workflows/ci.yml'; then
+            echo "Potential credential detected in the files listed above."
+            exit 1
+          fi

@@ -1,0 +1,14 @@
+{
+  "name": "@t4g/news-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@t4g/automation": "*",
+    "@t4g/shared": "*"
+  }
+}

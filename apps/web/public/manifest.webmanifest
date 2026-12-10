@@ -1,0 +1,17 @@
+{
+  "name": "T4G News — Tools4GenZ News",
+  "short_name": "T4G News",
+  "description": "Stay Informed. Stay Ahead. Verified digital news and explainers from India and around the world.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0b1f3a",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "/og-default.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

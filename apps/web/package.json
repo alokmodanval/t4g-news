@@ -1,0 +1,27 @@
+{
+  "name": "@t4g/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler pages dev dist",
+    "build": "vite build",
+    "deploy": "vite build && wrangler pages deploy dist --project-name t4g-news",
+    "deploy:worker-assets": "vite build && wrangler deploy -c wrangler.workers.toml"
+  },
+  "dependencies": {
+    "@t4g/ai": "*",
+    "@t4g/database": "*",
+    "@t4g/editorial": "*",
+    "@t4g/news-ingestion": "*",
+    "@t4g/security": "*",
+    "@t4g/seo": "*",
+    "@t4g/shared": "*",
+    "@t4g/ui": "*",
+    "hono": "^4.7.7",
+    "@t4g/automation": "*"
+  },
+  "devDependencies": {
+    "vite": "^6.2.6"
+  }
+}

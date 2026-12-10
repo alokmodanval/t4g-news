@@ -1,0 +1,161 @@
+import { describe, it, expect } from 'vitest';
+import { validateOutboundUrl, sanitizeHtml, hashPassword, verifyPassword, hasPermission } from '@t4g/security';
+import { evaluateEditorialGate, calculateTrendingScore, canTransition } from '@t4g/editorial';
+import { CompositeAIProvider, validateStructuredNewsOutput } from '@t4g/ai';
+import type { AIProvider } from '@t4g/ai';
+import { normalizeCanonicalUrl, parseFeedPayload, titleTokenSimilarity } from '@t4g/news-ingestion';
+import { buildGoogleNewsSitemapXml, buildRobotsTxt, buildRssFeedXml } from '@t4g/seo';
+
+describe('Security & SSRF Guard', () => {
+  it('blocks localhost, private IPs, and cloud metadata endpoints', () => {
+    expect(validateOutboundUrl('http://localhost:8787/admin').valid).toBe(false);
+    expect(validateOutboundUrl('http://127.0.0.1/secret').valid).toBe(false);
+    expect(validateOutboundUrl('http://169.254.169.254/latest/meta-data/').valid).toBe(false);
+    expect(validateOutboundUrl('http://10.0.0.5/internal').valid).toBe(false);
+    expect(validateOutboundUrl('file:///etc/passwd').valid).toBe(false);
+    expect(validateOutboundUrl('https://pib.gov.in/RssMain.aspx?ModId=6').valid).toBe(true);
+  });
+
+  it('sanitizes XSS script tags and inline event handlers', () => {
+    const dirty = '<p>Hello</p><script>alert(1)</script><img src=x onerror="alert(2)">';
+    const clean = sanitizeHtml(dirty);
+    expect(clean).not.toContain('<script>');
+    expect(clean).not.toContain('onerror');
+    expect(clean).toContain('<p>Hello</p>');
+  });
+
+  it('hashes and verifies passwords with Web Crypto PBKDF2', async () => {
+    const password = crypto.randomUUID();
+    const { hash, salt } = await hashPassword(password);
+    expect(await verifyPassword(password, hash, salt)).toBe(true);
+    expect(await verifyPassword('WrongPassword', hash, salt)).toBe(false);
+  });
+
+  it('enforces RBAC permissions', () => {
+    expect(hasPermission('admin', 'automation:manage')).toBe(true);
+    expect(hasPermission('editor', 'articles:publish')).toBe(true);
+    expect(hasPermission('reader', 'articles:publish')).toBe(false);
+  });
+});
+
+describe('Editorial Quality & Safety Gate', () => {
+  it('routes sensitive topics to pending_review instead of auto-publishing', () => {
+    const res = evaluateEditorialGate({
+      headline: 'Bribery allegation raised during state election campaign',
+      summary: 'Summary of political allegation.',
+      bodyText: '<p>' + 'word '.repeat(100) + '</p>',
+      sourceRequiresManualReview: false,
+      sourceReliabilityTier: 'high',
+      clusterSourceCount: 1,
+    });
+    expect(res.decision).toBe('pending_review');
+    expect(res.reasons.length).toBeGreaterThan(0);
+  });
+
+  it('rejects thin articles under minimum word threshold', () => {
+    const res = evaluateEditorialGate({
+      headline: 'Short headline update',
+      summary: 'Short summary',
+      bodyText: '<p>Too short.</p>',
+      sourceRequiresManualReview: false,
+      sourceReliabilityTier: 'official',
+      clusterSourceCount: 1,
+    });
+    expect(res.decision).toBe('rejected');
+  });
+
+  it('auto-publishes verified official non-sensitive explainers', () => {
+    const res = evaluateEditorialGate({
+      headline: 'ISRO releases technical calendar for upcoming earth observation satellite',
+      summary: 'Official schedule published by ISRO for educational and climate monitoring.',
+      bodyText: '<p>' + 'verified official space mission details '.repeat(30) + '</p>',
+      sourceRequiresManualReview: false,
+      sourceReliabilityTier: 'official',
+      clusterSourceCount: 2,
+    });
+    expect(res.decision).toBe('published');
+    expect(res.verificationStatus).toBe('verified_primary');
+  });
+
+  it('computes time-decayed trending score and validates workflow transitions', () => {
+    const recent = calculateTrendingScore({ views: 100, publishedAtIso: new Date().toISOString() });
+    const older = calculateTrendingScore({ views: 100, publishedAtIso: new Date(Date.now() - 48 * 3600000).toISOString() });
+    expect(recent).toBeGreaterThan(older);
+    expect(canTransition('pending_review', 'published')).toBe(true);
+    expect(canTransition('discovered', 'published')).toBe(false);
+  });
+});
+
+describe('Gemini AI Output Schema Validation', () => {
+  it('validates structured Gemini JSON output and sanitizes HTML', () => {
+    const valid = validateStructuredNewsOutput(
+      {
+        headline: 'RBI announces new digital payments framework for Indian fintechs',
+        subheading: 'Key regulatory changes for payment aggregators',
+        summary: 'The Reserve Bank of India published updated guidelines covering digital payment security and settlement timelines.',
+        keyTakeaways: ['Updated KYC norms', 'Faster settlement rules'],
+        bodyHtml: '<p>' + 'Official regulatory explainer text for readers in India. '.repeat(6) + '</p><script>bad()</script>',
+        categorySlug: 'finance',
+        tags: ['RBI', 'Fintech'],
+        articleType: 'explainer',
+      },
+      ['india', 'finance', 'technology']
+    );
+    expect(valid.categorySlug).toBe('finance');
+    expect(valid.bodyHtml).not.toContain('<script>');
+    expect(valid.slug).toContain('rbi-announces');
+  });
+});
+
+describe('News Ingestion & SEO', () => {
+  it('normalizes tracking query parameters and parses RSS XML', async () => {
+    expect(normalizeCanonicalUrl('https://example.com/news?utm_source=x&id=1')).toBe('https://example.com/news?id=1');
+    const rss = `<rss><channel><item><title>ISRO Solar Update</title><link>https://www.isro.gov.in/update-1</link><description>Official announcement from ISRO.</description><pubDate>Thu, 10 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+    const items = await parseFeedPayload(rss, 'rss');
+    expect(items.length).toBe(1);
+    expect(items[0]?.title).toBe('ISRO Solar Update');
+    expect(titleTokenSimilarity('ISRO launches solar probe', 'ISRO launches new solar probe')).toBeGreaterThan(0.6);
+  });
+
+  it('generates valid robots.txt, Google News sitemap (48h window), and RSS feed', () => {
+    const robots = buildRobotsTxt('https://t4gnews.tools4genz.com');
+    expect(robots).toContain('Sitemap: https://t4gnews.tools4genz.com/sitemap.xml');
+    expect(robots).toContain('Disallow: /admin');
+
+    const newsMap = buildGoogleNewsSitemapXml([], 'https://t4gnews.tools4genz.com');
+    expect(newsMap).toContain('xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"');
+
+    const feed = buildRssFeedXml({
+      title: 'T4G News',
+      link: 'https://t4gnews.tools4genz.com',
+      description: 'Test feed',
+      language: 'en-IN',
+      articles: [],
+    });
+    expect(feed).toContain('<rss version="2.0"');
+  });
+});
+
+describe('Multi-Provider AI Failover (Gemini -> Groq)', () => {
+  it('automatically fails over to secondary provider when primary fails', async () => {
+    const failingPrimary: AIProvider = {
+      providerName: 'gemini',
+      async generateJson() {
+        throw new Error('Simulated 429 quota exceeded');
+      },
+    };
+    const healthyFallback: AIProvider = {
+      providerName: 'groq',
+      async generateJson<T>() {
+        return {
+          data: { ok: true } as T,
+          meta: { provider: 'groq', model: 'llama-3.3-70b-versatile', promptTokens: 10, completionTokens: 5, totalTokens: 15, latencyMs: 120 },
+        };
+      },
+    };
+    const composite = new CompositeAIProvider([failingPrimary, healthyFallback]);
+    const res = await composite.generateJson<{ ok: boolean }>({ systemPrompt: 's', userPrompt: 'u' });
+    expect(res.data.ok).toBe(true);
+    expect(res.meta.provider).toBe('groq');
+  });
+});
