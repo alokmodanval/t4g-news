@@ -288,7 +288,7 @@ export function renderListingPageBody(params: {
   `;
 }
 
-export function renderAdminDashboardBody(): string {
+export function renderAdminDashboardBody(mediaEnabled: boolean): string {
   return `
     <section style="margin:24px 0 40px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
@@ -349,12 +349,12 @@ export function renderAdminDashboardBody(): string {
           <div id="add-source-msg" style="font-size:13px;"></div>
         </form>
 
-        <div class="section-head"><h2>Upload Media / Ebook to Cloudflare R2</h2></div>
+        ${mediaEnabled ? `<div class="section-head"><h2>Upload Media / Ebook to Cloudflare R2</h2></div>
         <form id="r2-upload-form" class="card" style="padding:20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:24px;">
           <input class="input" type="file" name="file" required accept="image/webp,image/png,image/jpeg,application/pdf,application/epub+zip" style="max-width:340px;" />
           <button class="btn btn-primary" type="submit">Upload to R2</button>
           <span id="r2-upload-msg" style="font-size:13px;"></span>
-        </form>
+        </form>` : ''}
 
         <div class="section-head"><h2>Permitted News Sources</h2></div>
         <div id="sources-list" class="table-wrap" style="margin-bottom:28px;"></div>

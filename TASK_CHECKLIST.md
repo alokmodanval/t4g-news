@@ -7,4 +7,4 @@
 - [x] Phase 5: Independent Hourly Automation Worker (`apps/news-worker`) — Cron `0 * * * *`, Watchdog `30 */2 * * *`, distributed lock, Gemini processing, safety gates
 - [x] Phase 6: Automated test suite (`tests/`) + CI/CD workflows (`.github/workflows/`)
 - [x] Phase 7: Full documentation (`README.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `AUTOMATION.md`, `SECURITY.md`, `SEO.md`, `COSTS.md`, `RUNBOOK.md`, `CHANGELOG.md`)
-- [ ] Phase 8 (User Action Required): Push ZIP to GitHub, provision Cloudflare D1/R2/KV + set `GEMINI_API_KEY` secret, deploy via `wrangler` or GitHub Actions, verify `t4gnews.tools4genz.com` DNS & Search Console
+- [ ] Phase 8 (User Action Required): Push ZIP to GitHub, provision Cloudflare D1/KV + set `GEMINI_API_KEY` secret, deploy via `wrangler` or GitHub Actions, verify `t4gnews.tools4genz.com` DNS & Search Console

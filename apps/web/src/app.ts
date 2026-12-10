@@ -474,7 +474,7 @@ app.get('/admin', async (c) => {
       canonicalPath: '/admin',
       noindex: true,
       categories,
-      bodyHtml: renderAdminDashboardBody(),
+      bodyHtml: renderAdminDashboardBody(Boolean(c.env.MEDIA)),
     })
   );
 });
@@ -893,7 +893,7 @@ app.get('/ebooks/:slug', async (c) => {
       description: ebook.description,
       canonicalPath: `/ebooks/${slug}`,
       categories,
-      bodyHtml: renderEbookReaderBody(ebook),
+      bodyHtml: renderEbookReaderBody(ebook, Boolean(c.env.MEDIA)),
     })
   );
 });
@@ -1079,6 +1079,7 @@ app.post('/api/admin/media/upload', async (c) => {
   if (!hasPermission(user.role_name, 'articles:create')) {
     return c.json({ error: 'Upload permission required' }, 403);
   }
+  if (!c.env.MEDIA) return c.json({ error: 'Media uploads are disabled' }, 503);
   const form = await c.req.formData();
   const file = form.get('file');
   if (!file || typeof file === 'string') {
@@ -1107,6 +1108,7 @@ app.post('/api/admin/media/upload', async (c) => {
 });
 
 app.get('/api/media/:key{.+}', async (c) => {
+  if (!c.env.MEDIA) return c.notFound();
   const key = c.req.param('key');
   if (key.includes('..')) return c.text('Invalid key', 400);
   const obj = await c.env.MEDIA.get(key);

@@ -35,7 +35,7 @@ export function renderMacroPulseBar(indicators: MacroIndicatorRecord[], lang: Su
   </section>`;
 }
 
-export function renderEbookReaderBody(ebook: EbookRecord): string {
+export function renderEbookReaderBody(ebook: EbookRecord, mediaEnabled: boolean): string {
   return `
     <div class="reading-progress" id="reading-progress"></div>
     <article class="article-wrap">
@@ -50,7 +50,7 @@ export function renderEbookReaderBody(ebook: EbookRecord): string {
         <div style="display:flex;gap:8px;">
           <button class="btn" type="button" onclick="adjustReaderFont(-2)">A-</button>
           <button class="btn" type="button" onclick="adjustReaderFont(2)">A+</button>
-          ${ebook.allow_download && ebook.r2_file_key ? `<a class="btn btn-primary" href="/api/media/${encodeURIComponent(ebook.r2_file_key)}" download>Download ${ebook.file_format.toUpperCase()}</a>` : ''}
+          ${mediaEnabled && ebook.allow_download && ebook.r2_file_key ? `<a class="btn btn-primary" href="/api/media/${encodeURIComponent(ebook.r2_file_key)}" download>Download ${ebook.file_format.toUpperCase()}</a>` : ''}
         </div>
       </div>
       <div class="disclosure"><strong>Licensing & Attribution:</strong> ${escapeHtml(ebook.license_notes)}</div>

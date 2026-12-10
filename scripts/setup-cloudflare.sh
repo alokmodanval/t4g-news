@@ -8,8 +8,6 @@ npx wrangler d1 create t4g-news-db
 echo "2. Creating KV namespace..."
 npx wrangler kv namespace create CACHE
 
-echo "3. Creating R2 bucket..."
-npx wrangler r2 bucket create t4g-news-media
 
 echo ""
 echo "Next steps:"

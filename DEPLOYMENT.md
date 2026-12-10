@@ -10,12 +10,11 @@ git remote add origin https://github.com/YOUR_USERNAME/t4g-news.git
 git push -u origin main
 ```
 
-## 2. Provision Cloudflare D1, KV, and R2
+## 2. Provision Cloudflare D1 and KV
 ```bash
 npx wrangler login
 npx wrangler d1 create t4g-news-db
 npx wrangler kv namespace create CACHE
-npx wrangler r2 bucket create t4g-news-media
 ```
 Paste the returned `database_id` and KV `id` into:
 - `apps/web/wrangler.toml`

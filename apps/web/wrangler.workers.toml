@@ -17,13 +17,9 @@ GEMINI_FALLBACK_MODEL = "gemini-2.0-flash"
 [[d1_databases]]
 binding = "DB"
 database_name = "t4g-news-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "34f21694-fe8f-44f1-8e13-b6eb442c1e10"
 migrations_dir = "../../migrations"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
-
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "t4g-news-media"
+id = "b35e25f5626847c2984c727eea434542"

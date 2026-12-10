@@ -1,7 +1,7 @@
 # T4G News — Tools4GenZ News
 
 **Stay Informed. Stay Ahead.**  
-Production-ready, server-side rendered (SSR) digital news & media platform built for **Cloudflare Pages Functions, Cloudflare Workers, D1, R2, KV, Cron Triggers**, and **Google Gemini API (`GEMINI_API_KEY`)**.
+Production-ready, server-side rendered (SSR) digital news & media platform built for **Cloudflare Pages Functions, Cloudflare Workers, D1, KV, Cron Triggers**, and **Google Gemini API (`GEMINI_API_KEY`)**.
 
 ## Key Capabilities
 - **Server-Side Rendered Edge Website (`apps/web`)**: Hono SSR on Cloudflare Pages Functions (`functions/[[route]].ts`) with a Workers Static Assets fallback (`wrangler.workers.toml`). Every public article, category, Hindi edition (`/hi`), ebook, and novel page returns complete indexable HTML directly from D1.

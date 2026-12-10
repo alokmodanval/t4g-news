@@ -38,7 +38,7 @@ export type ArticleType =
 export interface Env {
   DB: D1Database;
   CACHE: KVNamespace;
-  MEDIA: R2Bucket;
+  MEDIA?: R2Bucket;
   SITE_URL?: string;
   PARENT_SITE_URL?: string;
   ENVIRONMENT?: string;
