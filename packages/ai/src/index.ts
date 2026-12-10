@@ -64,8 +64,8 @@ export class GeminiProvider implements AIProvider {
       throw new Error('GEMINI_API_KEY is required for GeminiProvider');
     }
     this.apiKey = options.apiKey;
-    this.defaultModel = options.model || 'gemini-2.5-flash';
-    this.fallbackModel = options.fallbackModel || 'gemini-2.0-flash';
+    this.defaultModel = options.model || 'gemini-3.1-flash-lite';
+    this.fallbackModel = options.fallbackModel || 'gemini-3.5-flash-lite';
   }
 
   async generateJson<T>(params: {
@@ -81,6 +81,7 @@ export class GeminiProvider implements AIProvider {
     }
 
     let lastError: Error | null = null;
+    const modelErrors: string[] = [];
     for (const model of modelsToTry) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const started = Date.now();
@@ -115,7 +116,8 @@ export class GeminiProvider implements AIProvider {
           }
 
           if (!res.ok) {
-            throw new Error(`Gemini API error (${res.status}) on ${model}`);
+            lastError = new Error(`Gemini API HTTP ${res.status} on ${model}`);
+            break;
           }
 
           const json = (await res.json()) as {
@@ -151,9 +153,10 @@ export class GeminiProvider implements AIProvider {
           if (attempt === 2) break;
         }
       }
+      if (lastError) modelErrors.push(lastError.message.startsWith('Gemini API HTTP ') ? lastError.message : `Invalid or unavailable response from ${model}`);
     }
 
-    throw lastError ?? new Error('Gemini API call failed after retries');
+    throw new Error(modelErrors.join('; ') || 'Gemini API call failed after retries');
   }
 }
 
@@ -445,8 +448,8 @@ export function createConfiguredAIProvider(env: {
     providers.push(
       new GeminiProvider({
         apiKey: env.GEMINI_API_KEY,
-        model: env.GEMINI_MODEL || 'gemini-2.5-flash',
-        fallbackModel: env.GEMINI_FALLBACK_MODEL || 'gemini-2.0-flash',
+        model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+        fallbackModel: env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite',
       })
     );
   }

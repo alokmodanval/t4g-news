@@ -90,8 +90,8 @@ INSERT OR IGNORE INTO news_sources (
 INSERT OR IGNORE INTO system_settings (key, value, description) VALUES
   ('automation_enabled', 'true', 'Master toggle for hourly Cloudflare Cron news automation'),
   ('ai_provider', 'gemini', 'Primary AI provider (gemini)'),
-  ('ai_model', 'gemini-2.5-flash', 'Primary Google Gemini model for structured news processing'),
-  ('ai_fallback_model', 'gemini-2.0-flash', 'Fallback Gemini model on rate-limit or transient errors'),
+  ('ai_model', 'gemini-3.1-flash-lite', 'Primary Google Gemini model for structured news processing'),
+  ('ai_fallback_model', 'gemini-3.5-flash-lite', 'Fallback Gemini model on rate-limit or transient errors'),
   ('max_articles_per_hour', '5', 'Maximum auto-published articles per hourly cron invocation'),
   ('max_articles_per_day', '48', 'Daily ceiling on auto-published articles to stay within free quotas'),
   ('daily_token_budget', '250000', 'Maximum Gemini API tokens allowed per UTC day'),

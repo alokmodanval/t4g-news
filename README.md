@@ -6,7 +6,7 @@ Production-ready, server-side rendered (SSR) digital news & media platform built
 ## Key Capabilities
 - **Server-Side Rendered Edge Website (`apps/web`)**: Hono SSR on Cloudflare Pages Functions (`functions/[[route]].ts`) with a Workers Static Assets fallback (`wrangler.workers.toml`). Every public article, category, Hindi edition (`/hi`), ebook, and novel page returns complete indexable HTML directly from D1.
 - **Independent Hourly News Automation (`apps/news-worker`)**: Runs every hour (`0 * * * *`) on Cloudflare infrastructure with a 2-hour watchdog (`30 */2 * * *`), distributed D1 job locking, ETag conditional fetching, SSRF URL filtering, duplicate detection, and editorial safety gates.
-- **Google Gemini AI Engine (`packages/ai`)**: Uses `GEMINI_API_KEY` (default `gemini-2.5-flash` with `gemini-2.0-flash` fallback), strict JSON output validation, prompt-injection isolation, English-to-Hindi translation, and daily token budgeting.
+- **Google Gemini AI Engine (`packages/ai`)**: Uses `GEMINI_API_KEY` (default `gemini-3.1-flash-lite` with `gemini-3.5-flash-lite` fallback), strict JSON output validation, prompt-injection isolation, English-to-Hindi translation, and daily token budgeting.
 - **SEO, GEO, AEO & Google News Readiness (`packages/seo`)**: Dynamic `/sitemap.xml`, 48-hour `/news-sitemap.xml`, `/rss.xml`, category & Hindi RSS feeds, JSON-LD (`NewsArticle`, `NewsMediaOrganization`, `WebSite`, `BreadcrumbList`, `FAQPage`), `hreflang`, `/robots.txt`, `/llms.txt`, and IndexNow.
 - **Newsroom Admin Dashboard (`/admin`)**: Real-time D1 metrics, pending editorial review queue (Approve/Reject), article publisher, source toggle manager, manual ingestion trigger, and audit logging.
 

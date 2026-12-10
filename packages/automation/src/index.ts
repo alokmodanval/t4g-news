@@ -155,6 +155,7 @@ export async function runHourlyNewsPipeline(
   let published = 0;
   let pendingReview = 0;
   let rejected = 0;
+  let processingFailures = 0;
   let tokensUsed = 0;
   let macroSynced = 0;
   const newlyPublishedUrls: string[] = [];
@@ -246,8 +247,8 @@ export async function runHourlyNewsPipeline(
     // Step 2: Process pending validated items using Gemini Primary (+ Groq automatic failover)
     const aiProvider = createConfiguredAIProvider({
       GEMINI_API_KEY: env.GEMINI_API_KEY,
-      GEMINI_MODEL: await getSystemSetting(env.DB, 'ai_model', env.GEMINI_MODEL || 'gemini-2.5-flash'),
-      GEMINI_FALLBACK_MODEL: await getSystemSetting(env.DB, 'ai_fallback_model', env.GEMINI_FALLBACK_MODEL || 'gemini-2.0-flash'),
+      GEMINI_MODEL: await getSystemSetting(env.DB, 'ai_model', env.GEMINI_MODEL || 'gemini-3.1-flash-lite'),
+      GEMINI_FALLBACK_MODEL: await getSystemSetting(env.DB, 'ai_fallback_model', env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite'),
       GROQ_API_KEY: env.GROQ_API_KEY,
       GROQ_MODEL: env.GROQ_MODEL || 'llama-3.3-70b-versatile',
     });
@@ -490,6 +491,7 @@ export async function runHourlyNewsPipeline(
           pendingReview++;
         }
       } catch (itemErr) {
+        processingFailures++;
         const msg = itemErr instanceof Error ? itemErr.message : String(itemErr);
         await env.DB.prepare("UPDATE raw_news_items SET status = 'failed', rejection_reason = ? WHERE id = ?")
           .bind(msg.slice(0, 300), item.id)
@@ -515,10 +517,13 @@ export async function runHourlyNewsPipeline(
       }
     }
 
-    await finishJob(env.DB, jobId, 'completed', discovered, rejected, published, pendingReview, tokensUsed, startedMs);
+    const status = processingFailures ? 'partial' : 'completed';
+    const note = processingFailures ? `${processingFailures} queued items failed processing` : undefined;
+    await finishJob(env.DB, jobId, status, discovered, rejected, published, pendingReview, tokensUsed, startedMs, note);
     return {
       jobId,
-      status: 'completed',
+      status,
+      note,
       discovered,
       published,
       pendingReview,
