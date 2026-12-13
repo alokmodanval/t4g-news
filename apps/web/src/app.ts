@@ -408,34 +408,34 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
 app.get('/news/:slug', (c) => renderArticleRoute(c, 'en'));
 app.get('/hi/news/:slug', (c) => renderArticleRoute(c, 'hi'));
 
-const CATEGORY_WIRE_QUERIES: Record<string, string> = {
-  india: 'India national news when:2d',
-  world: 'World international news when:2d',
-  'india-progress': 'India infrastructure ISRO digital public goods clean energy when:4d',
-  technology: 'Technology software cybersecurity India when:3d',
-  geopolitics: 'Geopolitics diplomacy global affairs when:3d',
-  'artificial-intelligence': 'Artificial intelligence AI models research when:3d',
-  business: 'India business corporate Sensex Nifty when:2d',
-  finance: 'India finance RBI banking fintech when:3d',
-  economy: 'India economy GDP RBI UPI inflation when:3d',
-  startups: 'India startups funding founders when:3d',
-  politics: 'India politics Parliament Cabinet policy when:2d',
-  education: 'India education NEP university IIT when:3d',
-  'career-and-jobs': 'India jobs UPSC SSC hiring career when:3d',
-  'student-news': 'India CBSE NEET JEE exam results scholarship when:3d',
-  'government-schemes': 'India government scheme yojana PIB when:4d',
-  science: 'Science research discovery space physics when:3d',
-  space: 'ISRO NASA space mission rocket satellite when:4d',
-  environment: 'India climate solar clean energy environment when:4d',
-  health: 'India health medical WHO wellness when:3d',
-  sports: 'India cricket sports tournament when:2d',
-  entertainment: 'India cinema Bollywood OTT entertainment when:2d',
-  gaming: 'Gaming esports PS5 GTA PC games India when:4d',
-  lifestyle: 'India lifestyle travel culture wellness when:4d',
-  automobile: 'India EV car bike automobile launch when:3d',
-  'social-media': 'Social media Instagram YouTube creator economy India when:3d',
-  'internet-trends': 'Viral internet digital trends India when:3d',
-  gujarat: 'Gujarat Ahmedabad Surat Vadodara Rajkot news when:3d',
+const CATEGORY_WIRE_QUERIES: Record<string, { q: string; fallbackUrl: string }> = {
+  india: { q: 'India national news', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms' },
+  world: { q: 'World international news', fallbackUrl: 'https://news.un.org/feed/subscribe/en/news/all/rss.xml' },
+  'india-progress': { q: 'India infrastructure ISRO clean energy', fallbackUrl: 'https://feeds.feedburner.com/ndtvnews-india-news' },
+  technology: { q: 'India technology software gadgets', fallbackUrl: 'https://indianexpress.com/section/technology/feed/' },
+  geopolitics: { q: 'Geopolitics diplomacy India world', fallbackUrl: 'https://news.un.org/feed/subscribe/en/news/all/rss.xml' },
+  'artificial-intelligence': { q: 'Artificial intelligence AI models', fallbackUrl: 'https://huggingface.co/blog/feed.xml' },
+  business: { q: 'India business Sensex Nifty corporate', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/1898055.cms' },
+  finance: { q: 'India finance RBI banking fintech', fallbackUrl: 'https://www.rbi.org.in/pressreleases_rss.xml' },
+  economy: { q: 'India economy GDP RBI UPI inflation', fallbackUrl: 'https://www.livemint.com/rss/economy' },
+  startups: { q: 'India startups funding founders', fallbackUrl: 'https://www.livemint.com/rss/companies' },
+  politics: { q: 'India politics Parliament Cabinet', fallbackUrl: 'https://www.thehindu.com/news/national/feeder/default.rss' },
+  education: { q: 'India education NEP IIT university', fallbackUrl: 'https://indianexpress.com/section/education/feed/' },
+  'career-and-jobs': { q: 'UPSC SSC sarkari jobs hiring India', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/913168846.cms' },
+  'student-news': { q: 'CBSE NEET JEE exam results India', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/913168846.cms' },
+  'government-schemes': { q: 'India government scheme yojana PIB', fallbackUrl: 'https://www.thehindu.com/news/national/feeder/default.rss' },
+  science: { q: 'Science research discovery space', fallbackUrl: 'https://www.nasa.gov/news-release/feed/' },
+  space: { q: 'ISRO NASA space mission rocket', fallbackUrl: 'https://www.nasa.gov/news-release/feed/' },
+  environment: { q: 'India climate solar clean energy', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/2647163.cms' },
+  health: { q: 'India health medical WHO wellness', fallbackUrl: 'https://www.who.int/rss-feeds/news-english.xml' },
+  sports: { q: 'India cricket sports tournament', fallbackUrl: 'https://indianexpress.com/section/sports/feed/' },
+  entertainment: { q: 'India cinema Bollywood OTT entertainment', fallbackUrl: 'https://indianexpress.com/section/entertainment/feed/' },
+  gaming: { q: 'Gaming esports PS5 GTA PC games', fallbackUrl: 'https://www.ign.com/rss/articles/feed' },
+  lifestyle: { q: 'India lifestyle travel culture wellness', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/2886704.cms' },
+  automobile: { q: 'India EV car bike automobile launch', fallbackUrl: 'https://www.livemint.com/rss/auto' },
+  'social-media': { q: 'Social media Instagram YouTube creator India', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/66949542.cms' },
+  'internet-trends': { q: 'Viral internet digital trends India', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/66949542.cms' },
+  gujarat: { q: 'Gujarat Ahmedabad Surat Vadodara Rajkot news', fallbackUrl: 'https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms' },
 };
 
 async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
@@ -453,9 +453,16 @@ async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
   });
   const hasNext = rows.length > pageSize;
   const articles = rows.slice(0, pageSize);
+  const wireCfg = CATEGORY_WIRE_QUERIES[slug];
   const liveItems =
     page === 1 && articles.length < 3
-      ? await fetchLiveGoogleNewsWire(CATEGORY_WIRE_QUERIES[slug] || `${cat.name_en} news India when:4d`, lang, 6, c.env.CACHE)
+      ? await fetchLiveGoogleNewsWire(
+          lang === 'hi' ? `${cat.name_hi} समाचार` : wireCfg?.q || `${cat.name_en} India news`,
+          lang,
+          6,
+          c.env.CACHE,
+          lang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : wireCfg?.fallbackUrl
+        )
       : [];
   const prefix = lang === 'hi' ? '/hi' : '';
   const catName = lang === 'hi' ? cat.name_hi : cat.name_en;
@@ -534,7 +541,13 @@ async function renderStateRoute(c: any, lang: SupportedLanguage) {
   const cleanState = state.name_en.replace(/\s*\([^)]*\)/g, '').trim();
   const liveItems =
     page === 1 && articles.length < 4
-      ? await fetchLiveGoogleNewsWire(`"${cleanState}" OR "${state.capital_en}" news when:4d`, lang, 8, c.env.CACHE)
+      ? await fetchLiveGoogleNewsWire(
+          lang === 'hi' ? `${state.name_hi} ${state.capital_hi} समाचार` : `${cleanState} ${state.capital_en} news`,
+          lang,
+          8,
+          c.env.CACHE,
+          lang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : 'https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms'
+        )
       : [];
   const prefix = lang === 'hi' ? '/hi' : '';
   const stName = lang === 'hi' ? state.name_hi : state.name_en;
@@ -593,7 +606,13 @@ async function renderCityRoute(c: any, lang: SupportedLanguage) {
   const cleanCity = activeCity.name_en.replace(/\s*\([^)]*\)/g, '').trim();
   const liveItems =
     page === 1 && articles.length < 4
-      ? await fetchLiveGoogleNewsWire(`"${cleanCity}" "${cleanState}" news when:7d`, lang, 8, c.env.CACHE)
+      ? await fetchLiveGoogleNewsWire(
+          lang === 'hi' ? `${activeCity.name_hi} ${state.name_hi} समाचार` : `${cleanCity} ${cleanState} news`,
+          lang,
+          8,
+          c.env.CACHE,
+          lang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : 'https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms'
+        )
       : [];
 
   const prefix = lang === 'hi' ? '/hi' : '';
@@ -636,15 +655,32 @@ async function renderParliamentRoute(c: any, lang: SupportedLanguage) {
     getParliamentBills(c.env.DB, 20),
   ]);
   const wireQuery =
-    activeHouse === 'lok_sabha'
-      ? '"Lok Sabha" proceedings OR bill India when:5d'
+    lang === 'hi'
+      ? activeHouse === 'lok_sabha'
+        ? 'लोकसभा संसद समाचार'
+        : activeHouse === 'rajya_sabha'
+        ? 'राज्यसभा संसद समाचार'
+        : activeHouse === 'bill'
+        ? 'संसद विधेयक बिल कानून'
+        : 'लोकसभा राज्यसभा संसद समाचार'
+      : activeHouse === 'lok_sabha'
+      ? 'Lok Sabha Parliament India news'
       : activeHouse === 'rajya_sabha'
-      ? '"Rajya Sabha" proceedings OR bill India when:5d'
+      ? 'Rajya Sabha Parliament India news'
       : activeHouse === 'bill'
-      ? '"Parliament bill" OR "Lok Sabha passed" OR "Rajya Sabha passed" OR site:prsindia.org when:7d'
-      : '"Lok Sabha" OR "Rajya Sabha" OR "Parliament bill" India when:5d';
+      ? 'Parliament Bill Lok Sabha passed Rajya Sabha India'
+      : 'Lok Sabha Rajya Sabha Parliament Bill India';
 
-  const liveItems = articles.length < 6 ? await fetchLiveGoogleNewsWire(wireQuery, lang, 9, c.env.CACHE) : [];
+  const liveItems =
+    articles.length < 6
+      ? await fetchLiveGoogleNewsWire(
+          wireQuery,
+          lang,
+          9,
+          c.env.CACHE,
+          lang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : 'https://www.thehindu.com/news/national/feeder/default.rss'
+        )
+      : [];
   const prefix = lang === 'hi' ? '/hi' : '';
 
   return c.html(

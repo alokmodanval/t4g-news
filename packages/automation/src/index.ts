@@ -405,7 +405,7 @@ export async function runHalfHourlyNewsPipeline(
 
       for (const st of statesToSync) {
         const cleanSt = st.name_en.replace(/\s*\([^)]*\)/g, '').trim();
-        const query = `"${cleanSt}" OR "${st.capital_en}" news when:3d`;
+        const query = `${cleanSt} ${st.capital_en} news`;
         const stateItems = await fetchLiveGoogleNewsWire(query, 'en', 4);
         for (const sItem of stateItems) {
           if (recentTitles.some((t) => titleTokenSimilarity(t, sItem.title) >= 0.72)) continue;

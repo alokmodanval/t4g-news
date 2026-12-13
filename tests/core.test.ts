@@ -189,6 +189,18 @@ describe('30-Min Automation Diversity, Image Extraction & Mobile UI QA', () => {
     const items = await parseFeedPayload(rss, 'rss');
     expect(items[0]?.imageUrl).toBe('https://cdn.example.com/photo1.jpg');
     expect(items[1]?.imageUrl).toBe('https://cdn.example.com/photo2.png');
+
+    const bingRss = `<rss xmlns:News="http://www.bing.com/news"><channel><item>
+      <title>India EV Growth</title>
+      <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fwww.livemint.com%2fauto%2fev-update</link>
+      <description>EV sales rise.</description>
+      <News:Source>Mint</News:Source>
+      <News:Image>http://www.bing.com/th?id=ONUT.abc&amp;pid=News</News:Image>
+    </item></channel></rss>`;
+    const bingItems = await parseFeedPayload(bingRss, 'rss');
+    expect(bingItems[0]?.canonicalUrl).toBe('https://www.livemint.com/auto/ev-update');
+    expect(bingItems[0]?.imageUrl).toBe('https://www.bing.com/th?id=ONUT.abc&pid=News');
+    expect(bingItems[0]?.publisherName).toBe('Mint');
   });
 
   it('filters evergreen NASA learning-resources URLs and selects diverse round-robin queue items', () => {

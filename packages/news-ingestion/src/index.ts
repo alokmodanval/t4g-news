@@ -22,7 +22,14 @@ export interface FetchFeedResult {
 
 export function normalizeCanonicalUrl(raw: string): string {
   try {
-    const u = new URL(raw.trim());
+    let u = new URL(raw.trim());
+    // Unwrap Bing News apiclick redirect to real publisher canonical URL
+    if (u.hostname.endsWith('bing.com') && u.pathname.includes('/news/apiclick')) {
+      const inner = u.searchParams.get('url');
+      if (inner) {
+        u = new URL(inner);
+      }
+    }
     const stripParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid', 'ref'];
     for (const p of stripParams) u.searchParams.delete(p);
     u.hash = '';
@@ -78,6 +85,11 @@ function extractImage(xml: string): string | null {
 
   const itunesMatch = xml.match(/<itunes:image\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i);
   if (itunesMatch?.[1]) candidates.push(itunesMatch[1]);
+
+  const bingImg = extractRawTag(xml, 'News:Image');
+  if (bingImg) {
+    candidates.push(bingImg.trim().replace(/^http:\/\//i, 'https://'));
+  }
 
   const rawBody =
     extractRawTag(xml, 'content:encoded') ||
@@ -153,7 +165,7 @@ export async function parseFeedPayload(
       : parsedDate.toISOString();
 
     const guid = extractTag(block, 'guid') || extractTag(block, 'id') || canonicalUrl;
-    const publisherName = extractTag(block, 'source') || null;
+    const publisherName = extractTag(block, 'source') || extractTag(block, 'News:Source') || null;
     const contentHash = await sha256Hex(`${canonicalUrl}|${title.toLowerCase()}`);
 
     results.push({
@@ -180,55 +192,27 @@ export interface LiveWireFeedItem {
   imageUrl: string | null;
 }
 
-/**
- * Fetches and KV-caches (20 min) a live Google News RSS wire for any Indian city,
- * state, category, or Parliament query so regional/niche pages never appear empty.
- */
-export async function fetchLiveGoogleNewsWire(
-  query: string,
-  lang: 'en' | 'hi' = 'en',
-  limit = 8,
-  kv?: KVNamespace
-): Promise<LiveWireFeedItem[]> {
-  const cleanQuery = query.trim();
-  if (!cleanQuery) return [];
-  const cacheKey = `livewire:${lang}:${await sha256Hex(cleanQuery)}`;
-  if (kv) {
-    try {
-      const cached = await kv.get(cacheKey);
-      if (cached) {
-        const parsed = JSON.parse(cached) as LiveWireFeedItem[];
-        if (Array.isArray(parsed)) return parsed.slice(0, limit);
-      }
-    } catch {
-      // Cache miss or corrupt JSON
-    }
-  }
-
-  const hlParams = lang === 'hi' ? 'hl=hi&gl=IN&ceid=IN:hi' : 'hl=en-IN&gl=IN&ceid=IN:en';
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&${hlParams}`;
+async function fetchRssUrlAsWire(rssUrl: string, limit: number): Promise<LiveWireFeedItem[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
-
   try {
     const res = await fetch(rssUrl, {
       headers: {
-        'User-Agent': 'T4GNewsBot/1.0 (+https://t4gnews.tools4genz.com/editorial-policy)',
-        Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
+        'User-Agent': 'Mozilla/5.0 (compatible; T4GNewsBot/1.0; +https://t4gnews.tools4genz.com)',
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
       },
       signal: controller.signal,
     });
     if (!res.ok) return [];
     const xml = await res.text();
     const items = await parseFeedPayload(xml, 'rss');
-    const mapped: LiveWireFeedItem[] = items.slice(0, Math.max(limit, 10)).map((it) => {
-      // Google News titles often end with " - Publisher Name"; clean & extract source
+    return items.slice(0, Math.max(limit, 10)).map((it) => {
       let cleanTitle = it.title;
       let pub = it.publisherName || 'Verified News Wire';
       const dashIdx = it.title.lastIndexOf(' - ');
-      if (dashIdx > 15) {
+      if (dashIdx > 15 && !it.publisherName) {
         cleanTitle = it.title.slice(0, dashIdx).trim();
-        if (!it.publisherName) pub = it.title.slice(dashIdx + 3).trim();
+        pub = it.title.slice(dashIdx + 3).trim();
       }
       return {
         title: cleanTitle,
@@ -239,16 +223,61 @@ export async function fetchLiveGoogleNewsWire(
         imageUrl: it.imageUrl,
       };
     });
-
-    if (kv && mapped.length > 0) {
-      await kv.put(cacheKey, JSON.stringify(mapped), { expirationTtl: 1200 }).catch(() => {});
-    }
-    return mapped.slice(0, limit);
   } catch {
     return [];
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Fetches and KV-caches (20 min) a live news wire using Bing News RSS first
+ * (reliable on Cloudflare Edge with thumbnails), falling back to Google News RSS
+ * and an optional direct RSS feed URL so no category, state, city, or Parliament page is empty.
+ */
+export async function fetchLiveGoogleNewsWire(
+  query: string,
+  lang: 'en' | 'hi' = 'en',
+  limit = 8,
+  kv?: KVNamespace,
+  fallbackFeedUrl?: string
+): Promise<LiveWireFeedItem[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery && !fallbackFeedUrl) return [];
+  const cacheKey = `livewire:v2:${lang}:${await sha256Hex(`${cleanQuery}|${fallbackFeedUrl || ''}`)}`;
+  if (kv) {
+    try {
+      const cached = await kv.get(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached) as LiveWireFeedItem[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.slice(0, limit);
+      }
+    } catch {
+      // Cache miss or corrupt JSON
+    }
+  }
+
+  let mapped: LiveWireFeedItem[] = [];
+  if (cleanQuery) {
+    const mkt = lang === 'hi' ? 'hi-in' : 'en-in';
+    const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(cleanQuery)}&format=rss&mkt=${mkt}`;
+    mapped = await fetchRssUrlAsWire(bingUrl, limit);
+
+    if (mapped.length === 0) {
+      const hlParams = lang === 'hi' ? 'hl=hi&gl=IN&ceid=IN:hi' : 'hl=en-IN&gl=IN&ceid=IN:en';
+      const gUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&${hlParams}`;
+      mapped = await fetchRssUrlAsWire(gUrl, limit);
+    }
+  }
+
+  if (mapped.length === 0 && fallbackFeedUrl && validateOutboundUrl(fallbackFeedUrl).valid) {
+    mapped = await fetchRssUrlAsWire(fallbackFeedUrl, limit);
+  }
+
+  if (kv && mapped.length > 0) {
+    await kv.put(cacheKey, JSON.stringify(mapped), { expirationTtl: 1200 }).catch(() => {});
+  }
+  return mapped.slice(0, limit);
 }
 
 export async function fetchPermittedSource(source: NewsSourceRecord): Promise<FetchFeedResult> {

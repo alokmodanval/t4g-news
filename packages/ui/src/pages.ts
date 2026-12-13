@@ -142,7 +142,7 @@ export function renderHomePageBody(params: {
     <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:0 0 28px;">
       <a href="${prefix}/states" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
         <div>
-          <div class="card-cat">${lang === 'hi' ? 'सभी 36 राज्य और 220+ शहर' : 'All 36 States & 220+ Cities'}</div>
+          <div class="card-cat">${lang === 'hi' ? 'सभी 36 राज्य और 165+ शहर' : 'All 36 States & 165+ Cities'}</div>
           <div style="font-family:var(--font-serif);font-size:18px;font-weight:700;">${lang === 'hi' ? 'अपने राज्य और शहर की खबरें देखें' : 'India States & City News Hub'}</div>
         </div>
         <span class="btn btn-primary btn-sm">&rarr;</span>

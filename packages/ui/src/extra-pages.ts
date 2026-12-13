@@ -406,7 +406,7 @@ export function renderStatesDirectoryBody(params: {
       <p style="color:var(--text-muted);margin:0 0 18px;">${
         lang === 'hi'
           ? 'भारत के सभी 28 राज्यों और 8 केंद्र शासित प्रदेशों के अपने राज्य और शहर की ताज़ा खबरें देखें।'
-          : 'Browse local and regional updates across all 28 Indian States, 8 Union Territories, and 220+ major cities.'
+          : 'Browse local and regional updates across all 28 Indian States, 8 Union Territories, and 165+ major cities.'
       }</p>
 
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
