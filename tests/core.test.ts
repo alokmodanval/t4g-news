@@ -88,6 +88,19 @@ describe('Editorial Quality & Safety Gate', () => {
     expect(res.verificationStatus).toBe('verified_primary');
   });
 
+  it('publishes verified high-tier reporting even with cautious AI notes when no sensitive pattern matches', () => {
+    const res = evaluateEditorialGate({
+      headline: 'High Court cancels gift deed over senior citizen care',
+      summary: 'Official court ruling upholding maintenance rights.',
+      bodyText: '<p>' + 'verified court judgment details for public awareness '.repeat(15) + '</p>',
+      sourceRequiresManualReview: false,
+      sourceReliabilityTier: 'high',
+      clusterSourceCount: 1,
+      aiSuggestedReviewReasons: ['Legal dispute involving family property'],
+    });
+    expect(res.decision).toBe('published');
+  });
+
   it('computes time-decayed trending score and validates workflow transitions', () => {
     const recent = calculateTrendingScore({ views: 100, publishedAtIso: new Date().toISOString() });
     const older = calculateTrendingScore({ views: 100, publishedAtIso: new Date(Date.now() - 48 * 3600000).toISOString() });

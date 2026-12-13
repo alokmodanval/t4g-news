@@ -489,6 +489,7 @@ export function renderStateOrCityPageBody(params: {
   state: StateRecord;
   cities: CityRecord[];
   activeCity?: CityRecord | null;
+  customCityName?: string;
   articles: ArticleRecord[];
   liveItems: LiveWireCardItem[];
   lang: SupportedLanguage;
@@ -496,10 +497,10 @@ export function renderStateOrCityPageBody(params: {
   hasNext?: boolean;
   basePath: string;
 }): string {
-  const { state, cities, activeCity, articles, liveItems, lang, page = 1, hasNext = false, basePath } = params;
+  const { state, cities, activeCity, customCityName, articles, liveItems, lang, page = 1, hasNext = false, basePath } = params;
   const prefix = lang === 'hi' ? '/hi' : '';
   const stName = lang === 'hi' ? state.name_hi : state.name_en;
-  const cityName = activeCity ? (lang === 'hi' ? activeCity.name_hi : activeCity.name_en) : '';
+  const cityName = activeCity ? (lang === 'hi' ? activeCity.name_hi : activeCity.name_en) : customCityName || '';
 
   return `
     <section style="margin:22px 0 40px;">
@@ -507,11 +508,11 @@ export function renderStateOrCityPageBody(params: {
         <a href="${prefix || '/'}">${lang === 'hi' ? 'होम' : 'Home'}</a> &rsaquo;
         <a href="${prefix}/states">${lang === 'hi' ? 'राज्य और शहर' : 'States & Cities'}</a> &rsaquo;
         <a href="${prefix}/state/${escapeHtml(state.slug)}">${escapeHtml(stName)}</a>
-        ${activeCity ? ` &rsaquo; <span>${escapeHtml(cityName)}</span>` : ''}
+        ${cityName ? ` &rsaquo; <span>${escapeHtml(cityName)}</span>` : ''}
       </nav>
 
       <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 6px;">${
-        activeCity
+        cityName
           ? lang === 'hi'
             ? `${cityName} (${stName}) समाचार`
             : `${cityName}, ${stName} News`
@@ -521,12 +522,19 @@ export function renderStateOrCityPageBody(params: {
       }</h1>
       <p style="color:var(--text-muted);margin:0 0 14px;">${
         lang === 'hi'
-          ? 'अपने शहर का चयन करें और ताज़ा क्षेत्रीय अपडेट पढ़ें।'
-          : `Select any city in ${state.name_en} for localized updates and verified live coverage.`
+          ? 'किसी भी शहर/जिले का चयन करें या नीचे अपने जिले/कस्बे का नाम लिखकर तुरंत खबरें देखें।'
+          : `Select any city in ${state.name_en} or type any district/town below for live local coverage.`
       }</p>
 
+      <form action="${prefix}/state/${escapeHtml(state.slug)}" method="GET" style="display:flex;gap:8px;flex-wrap:wrap;max-width:440px;margin-bottom:14px;">
+        <input class="input" type="search" name="city" value="${escapeHtml(customCityName || '')}" placeholder="${
+          lang === 'hi' ? `${stName} के किसी भी जिले/शहर का नाम लिखें...` : `Any district or town in ${state.name_en}...`
+        }" style="flex:1;min-width:200px;padding:8px 12px;" />
+        <button class="btn btn-primary btn-sm" type="submit">${lang === 'hi' ? 'खबरें देखें' : 'Load City Wire'}</button>
+      </form>
+
       <div class="pill-row" aria-label="Cities in ${escapeHtml(state.name_en)}">
-        <a class="pill-btn ${!activeCity ? 'active' : ''}" href="${prefix}/state/${escapeHtml(state.slug)}">${
+        <a class="pill-btn ${!cityName ? 'active' : ''}" href="${prefix}/state/${escapeHtml(state.slug)}">${
     lang === 'hi' ? `सभी ${stName}` : `All ${stName}`
   }</a>
         ${cities
@@ -559,7 +567,7 @@ export function renderStateOrCityPageBody(params: {
 
       ${renderLiveWireCardsHtml(
         liveItems,
-        activeCity
+        cityName
           ? lang === 'hi'
             ? `${cityName} लाइव समाचार वायर`
             : `Live ${cityName} News Wire`

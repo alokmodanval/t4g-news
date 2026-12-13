@@ -568,6 +568,7 @@ export function renderListingPageBody(params: {
   articles: ArticleRecord[];
   liveItems?: LiveWireCardItem[];
   lang?: SupportedLanguage;
+  selectedLang?: string;
   query?: string;
   categories?: CategoryRecord[];
   page?: number;
@@ -575,13 +576,15 @@ export function renderListingPageBody(params: {
   basePath?: string;
 }): string {
   const lang = params.lang || 'en';
+  const selectedLang = params.selectedLang ?? '';
   const page = params.page ?? 1;
   const basePath = params.basePath || '';
   const liveItems = params.liveItems ?? [];
   const buildPageHref = (p: number) => {
     const sp = new URLSearchParams();
     if (params.query) sp.set('q', params.query);
-    if (lang === 'hi' && !basePath.startsWith('/hi')) sp.set('lang', 'hi');
+    if (selectedLang) sp.set('lang', selectedLang);
+    else if (lang === 'hi' && !basePath.startsWith('/hi')) sp.set('lang', 'hi');
     if (p > 1) sp.set('page', String(p));
     const qs = sp.toString();
     return `${basePath}${qs ? `?${qs}` : ''}`;
@@ -595,12 +598,12 @@ export function renderListingPageBody(params: {
         params.query !== undefined
           ? `<form action="${lang === 'hi' ? '/hi/search' : '/search'}" method="GET" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px;max-width:680px;">
               <input class="input" type="search" name="q" value="${escapeHtml(params.query)}" placeholder="${
-              lang === 'hi' ? 'खबरें, विषय, एक्सप्लेनर खोजें...' : 'Search headlines, topics, explainers...'
+              lang === 'hi' ? 'खबरें, शहर, जिला, विषय खोजें...' : 'Search headlines, cities, topics...'
             }" style="flex:1;min-width:210px;" />
               <select class="select" name="lang" style="width:auto;">
-                <option value="">${lang === 'hi' ? 'सभी भाषाएं' : 'All Languages'}</option>
-                <option value="en">English</option>
-                <option value="hi">Hindi</option>
+                <option value="" ${selectedLang === '' ? 'selected' : ''}>${lang === 'hi' ? 'सभी भाषाएं' : 'All Languages'}</option>
+                <option value="en" ${selectedLang === 'en' ? 'selected' : ''}>English</option>
+                <option value="hi" ${selectedLang === 'hi' ? 'selected' : ''}>Hindi</option>
               </select>
               <button class="btn btn-primary" type="submit">${lang === 'hi' ? 'खोजें' : 'Search'}</button>
             </form>`

@@ -27,11 +27,12 @@ export interface EditorialGateResult {
 }
 
 export function evaluateEditorialGate(input: EditorialGateInput): EditorialGateResult {
-  const reasons: string[] = [...(input.aiSuggestedReviewReasons ?? [])];
+  const reasons: string[] =
+    input.sourceReliabilityTier === 'standard' ? [...(input.aiSuggestedReviewReasons ?? [])] : [];
   const combined = `${input.headline} ${input.summary} ${input.bodyText}`;
   const wordCount = input.bodyText.replace(/<[^>]*>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
 
-  if (wordCount < (input.minWordCount ?? 80)) {
+  if (wordCount < (input.minWordCount ?? 55)) {
     return {
       decision: 'rejected',
       verificationStatus: 'needs_review',

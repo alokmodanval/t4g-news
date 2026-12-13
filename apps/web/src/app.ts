@@ -525,6 +525,7 @@ app.get('/hi/states', (c) => renderStatesHubRoute(c, 'hi'));
 
 async function renderStateRoute(c: any, lang: SupportedLanguage) {
   const stateSlug = c.req.param('stateSlug');
+  const customCity = (c.req.query('city') || '').trim();
   const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
   const pageSize = 18;
   const [categories, state] = await Promise.all([
@@ -532,17 +533,38 @@ async function renderStateRoute(c: any, lang: SupportedLanguage) {
     getStateBySlug(c.env.DB, stateSlug),
   ]);
   if (!state) return c.notFound();
-  const [cities, rows] = await Promise.all([
-    getCitiesByStateId(c.env.DB, state.id),
-    getGeoArticles(c.env.DB, { stateSlug: state.slug, language: lang, limit: pageSize + 1, offset: (page - 1) * pageSize }),
-  ]);
+  const cities = await getCitiesByStateId(c.env.DB, state.id);
+  const matchedCity = customCity
+    ? cities.find(
+        (ct) =>
+          ct.slug === customCity.toLowerCase() ||
+          ct.name_en.toLowerCase() === customCity.toLowerCase() ||
+          ct.name_hi === customCity
+      )
+    : undefined;
+
+  const rows = await getGeoArticles(c.env.DB, {
+    stateSlug: state.slug,
+    citySlug: matchedCity?.slug,
+    language: lang,
+    limit: pageSize + 1,
+    offset: (page - 1) * pageSize,
+  });
   const hasNext = rows.length > pageSize;
   const articles = rows.slice(0, pageSize);
   const cleanState = state.name_en.replace(/\s*\([^)]*\)/g, '').trim();
+  const wireQuery = customCity
+    ? lang === 'hi'
+      ? `${customCity} ${state.name_hi} समाचार`
+      : `${customCity} ${cleanState} news`
+    : lang === 'hi'
+    ? `${state.name_hi} ${state.capital_hi} समाचार`
+    : `${cleanState} ${state.capital_en} news`;
+
   const liveItems =
-    page === 1 && articles.length < 4
+    page === 1 && (customCity || articles.length < 4)
       ? await fetchLiveGoogleNewsWire(
-          lang === 'hi' ? `${state.name_hi} ${state.capital_hi} समाचार` : `${cleanState} ${state.capital_en} news`,
+          wireQuery,
           lang,
           8,
           c.env.CACHE,
@@ -554,8 +576,8 @@ async function renderStateRoute(c: any, lang: SupportedLanguage) {
 
   return c.html(
     renderLayout({
-      title: `${stName} ${lang === 'hi' ? 'समाचार' : 'News'} — ${BRAND.name}`,
-      description: `Latest state and city news updates from ${state.name_en} on ${BRAND.name}.`,
+      title: `${customCity ? `${customCity}, ` : ''}${stName} ${lang === 'hi' ? 'समाचार' : 'News'} — ${BRAND.name}`,
+      description: `Latest state and city news updates from ${customCity ? `${customCity}, ` : ''}${state.name_en} on ${BRAND.name}.`,
       canonicalPath: `${prefix}/state/${state.slug}`,
       alternateEnPath: `/state/${state.slug}`,
       alternateHiPath: `/hi/state/${state.slug}`,
@@ -565,6 +587,8 @@ async function renderStateRoute(c: any, lang: SupportedLanguage) {
       bodyHtml: renderStateOrCityPageBody({
         state,
         cities,
+        activeCity: matchedCity ?? null,
+        customCityName: matchedCity ? undefined : customCity || undefined,
         articles,
         liveItems,
         lang,
@@ -764,21 +788,34 @@ async function renderSearchRoute(c: any, langDefault: SupportedLanguage) {
   ]);
   const hasNext = rows.length > pageSize;
   const articles = rows.slice(0, pageSize);
+  const wireLang: SupportedLanguage = lang || uiLang;
+  const liveItems =
+    q && page === 1 && articles.length < 3
+      ? await fetchLiveGoogleNewsWire(
+          wireLang === 'hi' ? `${q} समाचार` : `${q} news`,
+          wireLang,
+          8,
+          c.env.CACHE,
+          wireLang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : undefined
+        )
+      : [];
   const prefix = uiLang === 'hi' ? '/hi' : '';
   return c.html(
     renderLayout({
       title: q ? `Search: ${q} — ${BRAND.name}` : `Search — ${BRAND.name}`,
       description: `Search verified articles and explainers on ${BRAND.name}.`,
       canonicalPath: `${prefix}/search`,
-      switchLangUrl: uiLang === 'hi' ? '/search' : '/hi/search',
+      switchLangUrl: uiLang === 'hi' ? `/search${q ? `?q=${encodeURIComponent(q)}` : ''}` : `/hi/search${q ? `?q=${encodeURIComponent(q)}` : ''}`,
       language: uiLang,
       noindex: true,
       categories,
       bodyHtml: renderListingPageBody({
         title: q ? (uiLang === 'hi' ? `"${q}" के लिए खोज परिणाम` : `Search results for "${q}"`) : uiLang === 'hi' ? 'T4G न्यूज़ खोजें' : 'Search T4G News',
         articles,
+        liveItems,
         query: q,
         lang: uiLang,
+        selectedLang: langQuery === 'hi' || langQuery === 'en' ? langQuery : '',
         categories,
         page,
         hasNext,
