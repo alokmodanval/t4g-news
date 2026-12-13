@@ -255,6 +255,26 @@ export function formatDisplayDate(dateStr: string | null | undefined, lang: Supp
   }).format(d) + ' IST';
 }
 
+export function formatArticleTypeLabel(articleType: string, lang: SupportedLanguage = 'en'): string {
+  const labelsEn: Record<string, string> = {
+    news: 'Report',
+    explainer: 'Explainer',
+    briefing: 'Daily Briefing',
+    fact_check: 'Fact Check',
+    opinion: 'Opinion',
+    analysis: 'Analysis',
+  };
+  const labelsHi: Record<string, string> = {
+    news: 'रिपोर्ट',
+    explainer: 'एक्सप्लेनर',
+    briefing: 'दैनिक ब्रीफिंग',
+    fact_check: 'फैक्ट चेक',
+    opinion: 'विचार',
+    analysis: 'विश्लेषण',
+  };
+  return (lang === 'hi' ? labelsHi[articleType] : labelsEn[articleType]) || articleType.replace(/_/g, ' ');
+}
+
 export interface MacroIndicatorRecord {
   indicator_key: string;
   country_code: string;

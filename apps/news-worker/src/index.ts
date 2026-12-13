@@ -1,12 +1,12 @@
 import type { Env } from '@t4g/shared';
-import { runHourlyNewsPipeline, runWatchdogCheck } from '@t4g/automation';
+import { runHalfHourlyNewsPipeline, runWatchdogCheck } from '@t4g/automation';
 
 export default {
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (controller.cron === '30 */2 * * *') {
+    if (controller.cron === '15 */2 * * *') {
       ctx.waitUntil(runWatchdogCheck(env));
     } else {
-      ctx.waitUntil(runHourlyNewsPipeline(env, 'cron'));
+      ctx.waitUntil(runHalfHourlyNewsPipeline(env, 'cron'));
     }
   },
 
@@ -21,7 +21,7 @@ export default {
       if (!env.SESSION_SECRET || authHeader !== `Bearer ${env.SESSION_SECRET}`) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 });
       }
-      const summary = await runHourlyNewsPipeline(env, 'manual');
+      const summary = await runHalfHourlyNewsPipeline(env, 'manual');
       return Response.json(summary);
     }
     return Response.json({ service: 't4g-news-automation-worker', status: 'ok' });

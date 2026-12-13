@@ -21,10 +21,12 @@ export async function getPublishedArticles(
   options: {
     language?: SupportedLanguage;
     categorySlug?: string;
+    categorySlugs?: string[];
     articleType?: string;
     breakingOnly?: boolean;
     featuredOnly?: boolean;
     editorsPickOnly?: boolean;
+    hoursAgo?: number;
     orderBy?: 'latest' | 'trending' | 'most_read';
     limit?: number;
     offset?: number;
@@ -41,6 +43,11 @@ export async function getPublishedArticles(
     where.push('c.slug = ?');
     binds.push(options.categorySlug);
   }
+  if (options.categorySlugs && options.categorySlugs.length > 0) {
+    const cleanSlugs = options.categorySlugs.slice(0, 12);
+    where.push(`c.slug IN (${cleanSlugs.map(() => '?').join(',')})`);
+    binds.push(...cleanSlugs);
+  }
   if (options.articleType) {
     where.push('a.article_type = ?');
     binds.push(options.articleType);
@@ -48,6 +55,10 @@ export async function getPublishedArticles(
   if (options.breakingOnly) where.push('a.is_breaking = 1');
   if (options.featuredOnly) where.push('a.is_featured = 1');
   if (options.editorsPickOnly) where.push('a.is_editors_pick = 1');
+  if (options.hoursAgo && options.hoursAgo > 0) {
+    where.push("COALESCE(a.published_at, a.created_at) >= datetime('now', '-' || ? || ' hours')");
+    binds.push(Math.floor(options.hoursAgo));
+  }
 
   const orderSql =
     options.orderBy === 'trending'
@@ -251,7 +262,20 @@ export async function getMacroIndicators(db: D1Database): Promise<MacroIndicator
   }
 }
 
-export async function getArticlesByTagSlug(db: D1Database, tagSlug: string, limit = 24): Promise<ArticleRecord[]> {
+export async function getArticlesByTagSlug(
+  db: D1Database,
+  tagSlug: string,
+  limit = 24,
+  language?: SupportedLanguage
+): Promise<ArticleRecord[]> {
+  const where = ["t.slug = ?", "a.workflow_status IN ('published', 'updated', 'corrected')"];
+  const binds: unknown[] = [tagSlug];
+  if (language) {
+    where.push('a.language = ?');
+    binds.push(language);
+  }
+  binds.push(limit);
+
   const { results } = await db
     .prepare(
       `SELECT a.*, c.slug AS category_slug, c.name_en AS category_name_en, c.name_hi AS category_name_hi,
@@ -261,13 +285,164 @@ export async function getArticlesByTagSlug(db: D1Database, tagSlug: string, limi
        JOIN tags t ON t.id = atg.tag_id
        JOIN categories c ON c.id = a.category_id
        JOIN authors au ON au.id = a.author_id
-       WHERE t.slug = ? AND a.workflow_status IN ('published', 'updated', 'corrected')
+       WHERE ${where.join(' AND ')}
        ORDER BY a.published_at DESC
        LIMIT ?`
     )
-    .bind(tagSlug, limit)
+    .bind(...binds)
     .all<ArticleRecord>();
   return results ?? [];
+}
+
+export async function getArticleTranslationSlug(
+  db: D1Database,
+  articleId: string,
+  targetLang: SupportedLanguage
+): Promise<string | null> {
+  if (targetLang === 'hi') {
+    const row = await db
+      .prepare(
+        `SELECT a.slug
+         FROM article_translations t
+         JOIN articles a ON a.id = t.translated_article_id
+         WHERE t.source_article_id = ? AND t.language = 'hi'
+           AND a.workflow_status IN ('published', 'updated', 'corrected')
+         LIMIT 1`
+      )
+      .bind(articleId)
+      .first<{ slug: string }>();
+    return row?.slug ?? null;
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT a.slug
+       FROM article_translations t
+       JOIN articles a ON a.id = t.source_article_id
+       WHERE t.translated_article_id = ? AND a.language = 'en'
+         AND a.workflow_status IN ('published', 'updated', 'corrected')
+       LIMIT 1`
+    )
+    .bind(articleId)
+    .first<{ slug: string }>();
+  return row?.slug ?? null;
+}
+
+export async function getArticlesBySlugs(db: D1Database, slugs: string[]): Promise<ArticleRecord[]> {
+  const clean = slugs.map((s) => s.trim()).filter(Boolean).slice(0, 30);
+  if (clean.length === 0) return [];
+  const { results } = await db
+    .prepare(
+      `SELECT a.*, c.slug AS category_slug, c.name_en AS category_name_en, c.name_hi AS category_name_hi,
+              au.name AS author_name, au.slug AS author_slug
+       FROM articles a
+       JOIN categories c ON c.id = a.category_id
+       JOIN authors au ON au.id = a.author_id
+       WHERE a.slug IN (${clean.map(() => '?').join(',')})
+         AND a.workflow_status IN ('published', 'updated', 'corrected')
+       ORDER BY a.published_at DESC`
+    )
+    .bind(...clean)
+    .all<ArticleRecord>();
+  return results ?? [];
+}
+
+export interface RetentionCleanupResult {
+  retentionDays: number;
+  articlesDeleted: number;
+  rawItemsDeleted: number;
+  jobsDeleted: number;
+  sessionsDeleted: number;
+  tagsDeleted: number;
+}
+
+export async function getRetentionStats(db: D1Database, retentionDays = 7) {
+  const days = Math.max(1, Math.floor(retentionDays));
+  const [totalArticles, expiredArticles, totalRawItems, expiredRawItems, totalJobs] = await Promise.all([
+    db.prepare('SELECT COUNT(*) AS n FROM articles').first<{ n: number }>(),
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM articles WHERE COALESCE(published_at, created_at) < datetime('now', '-' || ? || ' days')"
+      )
+      .bind(days)
+      .first<{ n: number }>(),
+    db.prepare('SELECT COUNT(*) AS n FROM raw_news_items').first<{ n: number }>(),
+    db
+      .prepare("SELECT COUNT(*) AS n FROM raw_news_items WHERE fetched_at < datetime('now', '-' || ? || ' days')")
+      .bind(days)
+      .first<{ n: number }>(),
+    db.prepare('SELECT COUNT(*) AS n FROM automation_jobs').first<{ n: number }>(),
+  ]);
+  return {
+    retentionDays: days,
+    totalArticles: totalArticles?.n ?? 0,
+    expiredArticles: expiredArticles?.n ?? 0,
+    totalRawItems: totalRawItems?.n ?? 0,
+    expiredRawItems: expiredRawItems?.n ?? 0,
+    totalJobs: totalJobs?.n ?? 0,
+  };
+}
+
+/**
+ * Automatically prunes news articles, raw feed items, and stale operational telemetry
+ * older than `retentionDays` (default 7 days) to keep D1 storage lean and fast.
+ */
+export async function pruneOldNewsData(db: D1Database, retentionDays = 7): Promise<RetentionCleanupResult> {
+  const days = Math.max(1, Math.floor(retentionDays));
+  const telemetryDays = Math.max(days, 14);
+
+  // 1. Delete news articles older than retention window (FK cascades clean sources, tags, translations, revisions, corrections, reviews; FTS5 trigger cleans articles_fts)
+  const artDel = await db
+    .prepare(
+      `DELETE FROM articles
+       WHERE COALESCE(published_at, created_at) < datetime('now', '-' || ? || ' days')`
+    )
+    .bind(days)
+    .run();
+
+  // 2. Clean orphaned article bookmarks & orphaned tags
+  await db.prepare("DELETE FROM bookmarks WHERE item_type = 'article' AND item_id NOT IN (SELECT id FROM articles)").run();
+  const tagDel = await db.prepare('DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM article_tags)').run();
+
+  // 3. Delete old raw_news_items and stale news_clusters
+  const rawDel = await db
+    .prepare("DELETE FROM raw_news_items WHERE fetched_at < datetime('now', '-' || ? || ' days')")
+    .bind(days)
+    .run();
+  await db
+    .prepare("DELETE FROM news_clusters WHERE last_seen_at < datetime('now', '-' || ? || ' days')")
+    .bind(days)
+    .run();
+
+  // 4. Trim operational logs, analytics, resolved failed jobs, and expired sessions
+  const jobDel = await db
+    .prepare("DELETE FROM automation_jobs WHERE started_at < datetime('now', '-' || ? || ' days')")
+    .bind(telemetryDays)
+    .run();
+  await db
+    .prepare("DELETE FROM ai_usage WHERE created_at < datetime('now', '-' || ? || ' days')")
+    .bind(telemetryDays)
+    .run();
+  await db
+    .prepare("DELETE FROM analytics_events WHERE created_at < datetime('now', '-' || ? || ' days')")
+    .bind(telemetryDays)
+    .run();
+  await db
+    .prepare(
+      "DELETE FROM failed_jobs WHERE status IN ('resolved', 'dead_letter') AND updated_at < datetime('now', '-' || ? || ' days')"
+    )
+    .bind(days)
+    .run();
+  const sesDel = await db.prepare("DELETE FROM user_sessions WHERE expires_at <= datetime('now')").run();
+
+  return {
+    retentionDays: days,
+    articlesDeleted: artDel.meta?.changes ?? 0,
+    rawItemsDeleted: rawDel.meta?.changes ?? 0,
+    jobsDeleted: jobDel.meta?.changes ?? 0,
+    sessionsDeleted: sesDel.meta?.changes ?? 0,
+    tagsDeleted: tagDel.meta?.changes ?? 0,
+  };
 }
 
 export async function getAuthorBySlug(db: D1Database, slug: string) {

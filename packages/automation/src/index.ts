@@ -9,10 +9,11 @@ import {
   getActiveNewsSources,
   getDailyAiTokensUsed,
   getSystemSetting,
+  pruneOldNewsData,
   releaseJobLock,
 } from '@t4g/database';
 import { calculateTrendingScore, evaluateEditorialGate } from '@t4g/editorial';
-import { fetchPermittedSource, titleTokenSimilarity } from '@t4g/news-ingestion';
+import { fetchPermittedSource, isNonNewsEvergreenUrl, titleTokenSimilarity } from '@t4g/news-ingestion';
 import { randomTokenHex, sha256Hex } from '@t4g/security';
 import { pingIndexNow } from '@t4g/seo';
 import { BRAND, estimateReadingTime } from '@t4g/shared';
@@ -27,8 +28,33 @@ export interface PipelineSummary {
   rejected: number;
   tokensUsed: number;
   macroSynced: number;
+  cleanupDeleted?: number;
   durationMs: number;
   note?: string;
+}
+
+/**
+ * Selects up to `limit` items using round-robin across `source_id` so a single
+ * high-volume RSS feed cannot monopolize the publishing queue.
+ */
+export function selectDiverseQueueItems<T extends { source_id: string }>(items: T[], limit: number): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const list = buckets.get(item.source_id);
+    if (list) list.push(item);
+    else buckets.set(item.source_id, [item]);
+  }
+  const queues = Array.from(buckets.values());
+  const selected: T[] = [];
+  let idx = 0;
+  while (selected.length < limit && queues.some((q) => q.length > 0)) {
+    const q = queues[idx % queues.length]!;
+    const next = q.shift();
+    if (next) selected.push(next);
+    idx++;
+  }
+  return selected;
 }
 
 const WORLD_BANK_INDICATORS = [
@@ -98,13 +124,13 @@ export async function syncIndiaMacroIndicators(db: D1Database): Promise<number> 
   return synced;
 }
 
-export async function runHourlyNewsPipeline(
+export async function runHalfHourlyNewsPipeline(
   env: Env,
   triggerSource: 'cron' | 'manual' | 'retry' = 'cron'
 ): Promise<PipelineSummary> {
   const startedMs = Date.now();
   const jobId = `job_${randomTokenHex(8)}`;
-  const lockName = 'hourly_news_pipeline';
+  const lockName = 'half_hourly_news_pipeline';
 
   const automationEnabled = await getSystemSetting(env.DB, 'automation_enabled', 'true');
   if (automationEnabled !== 'true' && triggerSource === 'cron') {
@@ -117,6 +143,7 @@ export async function runHourlyNewsPipeline(
       rejected: 0,
       tokensUsed: 0,
       macroSynced: 0,
+      cleanupDeleted: 0,
       durationMs: Date.now() - startedMs,
       note: 'Automation paused via system_settings',
     };
@@ -126,7 +153,7 @@ export async function runHourlyNewsPipeline(
   if (!lockAcquired) {
     await env.DB.prepare(
       `INSERT INTO automation_jobs (id, job_type, trigger_source, status, finished_at)
-       VALUES (?, 'hourly_ingestion', ?, 'skipped_locked', datetime('now'))`
+       VALUES (?, 'half_hourly_ingestion', ?, 'skipped_locked', datetime('now'))`
     )
       .bind(jobId, triggerSource)
       .run();
@@ -139,6 +166,7 @@ export async function runHourlyNewsPipeline(
       rejected: 0,
       tokensUsed: 0,
       macroSynced: 0,
+      cleanupDeleted: 0,
       durationMs: Date.now() - startedMs,
       note: 'Another pipeline instance holds the distributed lock',
     };
@@ -146,7 +174,7 @@ export async function runHourlyNewsPipeline(
 
   await env.DB.prepare(
     `INSERT INTO automation_jobs (id, job_type, trigger_source, status)
-     VALUES (?, 'hourly_ingestion', ?, 'running')`
+     VALUES (?, 'half_hourly_ingestion', ?, 'running')`
   )
     .bind(jobId, triggerSource)
     .run();
@@ -158,9 +186,21 @@ export async function runHourlyNewsPipeline(
   let processingFailures = 0;
   let tokensUsed = 0;
   let macroSynced = 0;
+  let cleanupDeleted = 0;
   const newlyPublishedUrls: string[] = [];
 
   try {
+    // Step 0: Automatic 7-day retention cleanup + expire stale breaking news flags (>12h)
+    const retentionDays = Math.max(
+      1,
+      parseInt(await getSystemSetting(env.DB, 'article_retention_days', '7'), 10) || 7
+    );
+    const cleanup = await pruneOldNewsData(env.DB, retentionDays);
+    cleanupDeleted = cleanup.articlesDeleted + cleanup.rawItemsDeleted;
+    await env.DB.prepare(
+      "UPDATE articles SET is_breaking = 0 WHERE is_breaking = 1 AND COALESCE(published_at, created_at) < datetime('now', '-12 hours')"
+    ).run();
+
     // Refresh official India GDP & Macro Pulse indicators
     macroSynced = await syncIndiaMacroIndicators(env.DB);
 
@@ -168,8 +208,12 @@ export async function runHourlyNewsPipeline(
     const categoryMap = new Map(categories.map((c) => [c.slug, c.id]));
     const allowedCategories = categories.map((c) => c.slug);
 
-    const maxPerHour = parseInt(
-      await getSystemSetting(env.DB, 'max_articles_per_hour', env.AI_MAX_ARTICLES_PER_HOUR || '6'),
+    const maxPerRun = parseInt(
+      await getSystemSetting(
+        env.DB,
+        'max_articles_per_run',
+        await getSystemSetting(env.DB, 'max_articles_per_hour', env.AI_MAX_ARTICLES_PER_HOUR || '4')
+      ),
       10
     );
     const dailyBudget = parseInt(
@@ -178,16 +222,24 @@ export async function runHourlyNewsPipeline(
     );
     const autoTranslateHi = (await getSystemSetting(env.DB, 'auto_translate_hindi', 'true')) === 'true';
 
-    // Step 1: Collect from all permitted active multi-region sources
+    // Step 1: Collect from permitted active multi-region sources (respecting rate_limit_minutes on cron)
     const sources = await getActiveNewsSources(env.DB);
     const recentTitles =
       (
-        await env.DB.prepare("SELECT headline FROM articles WHERE created_at >= datetime('now', '-48 hours') LIMIT 120").all<{
+        await env.DB.prepare("SELECT headline FROM articles WHERE created_at >= datetime('now', '-48 hours') LIMIT 160").all<{
           headline: string;
         }>()
       ).results?.map((r) => r.headline) ?? [];
 
     for (const source of sources) {
+      if (triggerSource === 'cron' && source.last_fetched_at) {
+        const lastFetchedMs = new Date(source.last_fetched_at + (source.last_fetched_at.endsWith('Z') ? '' : 'Z')).getTime();
+        const intervalMs = Math.max(25, Math.min(240, source.rate_limit_minutes || 30)) * 60 * 1000;
+        if (!Number.isNaN(lastFetchedMs) && Date.now() - lastFetchedMs < intervalMs - 120000) {
+          continue;
+        }
+      }
+
       try {
         const fetched = await fetchPermittedSource(source);
         await env.DB.prepare(
@@ -202,6 +254,8 @@ export async function runHourlyNewsPipeline(
         if (fetched.notModified) continue;
 
         for (const item of fetched.items) {
+          if (isNonNewsEvergreenUrl(item.canonicalUrl)) continue;
+
           const ageMs = Date.now() - new Date(item.publishedAt).getTime();
           if (ageMs > 72 * 3600 * 1000) continue;
 
@@ -254,7 +308,19 @@ export async function runHourlyNewsPipeline(
     });
 
     if (!aiProvider) {
-      await finishJob(env.DB, jobId, 'partial', discovered, rejected, published, pendingReview, tokensUsed, startedMs, 'No AI API key configured; items queued safely');
+      await finishJob(
+        env.DB,
+        jobId,
+        'partial',
+        discovered,
+        rejected,
+        published,
+        pendingReview,
+        tokensUsed,
+        startedMs,
+        'No AI API key configured; items queued safely',
+        { cleanup }
+      );
       return {
         jobId,
         status: 'partial',
@@ -264,6 +330,7 @@ export async function runHourlyNewsPipeline(
         rejected,
         tokensUsed,
         macroSynced,
+        cleanupDeleted,
         durationMs: Date.now() - startedMs,
         note: 'Set GEMINI_API_KEY (and optional GROQ_API_KEY) to process queued stories',
       };
@@ -271,7 +338,7 @@ export async function runHourlyNewsPipeline(
 
     const usedToday = await getDailyAiTokensUsed(env.DB);
     if (usedToday >= dailyBudget) {
-      await finishJob(env.DB, jobId, 'partial', discovered, rejected, published, pendingReview, tokensUsed, startedMs, 'Daily AI token budget reached');
+      await finishJob(env.DB, jobId, 'partial', discovered, rejected, published, pendingReview, tokensUsed, startedMs, 'Daily AI token budget reached', { cleanup });
       return {
         jobId,
         status: 'partial',
@@ -281,6 +348,7 @@ export async function runHourlyNewsPipeline(
         rejected,
         tokensUsed,
         macroSynced,
+        cleanupDeleted,
         durationMs: Date.now() - startedMs,
         note: 'Daily token budget exhausted',
       };
@@ -291,32 +359,41 @@ export async function runHourlyNewsPipeline(
       "SELECT COUNT(*) AS count FROM articles WHERE is_ai_assisted = 1 AND language = 'en' AND date(created_at) = date('now')"
     ).first<{ count: number }>();
     const remaining = Math.max(0, maxPerDay - (today?.count ?? 0));
-    const queue =
-      (
-        await env.DB.prepare(
-          `SELECT r.*, s.name AS source_name, s.reliability_tier, s.requires_manual_review
-           FROM raw_news_items r
-           JOIN news_sources s ON s.id = r.source_id
-           WHERE r.status = 'validated'
-           ORDER BY r.published_at DESC
-           LIMIT ?`
-        )
-          .bind(Math.min(maxPerHour, remaining))
-          .all<{
-            id: string;
-            source_id: string;
-            canonical_url: string;
-            title: string;
-            summary: string;
-            content_snippet: string;
-            image_url: string | null;
-            published_at: string;
-            content_hash: string;
-            source_name: string;
-            reliability_tier: 'official' | 'high' | 'standard';
-            requires_manual_review: number;
-          }>()
-      ).results ?? [];
+    const runCap = Math.min(maxPerRun, remaining);
+
+    type RawQueueRow = {
+      id: string;
+      source_id: string;
+      canonical_url: string;
+      title: string;
+      summary: string;
+      content_snippet: string;
+      image_url: string | null;
+      published_at: string;
+      content_hash: string;
+      source_name: string;
+      reliability_tier: 'official' | 'high' | 'standard';
+      requires_manual_review: number;
+    };
+
+    const candidateRows =
+      runCap > 0
+        ? (
+            await env.DB.prepare(
+              `SELECT r.*, s.name AS source_name, s.reliability_tier, s.requires_manual_review
+               FROM raw_news_items r
+               JOIN news_sources s ON s.id = r.source_id
+               WHERE r.status = 'validated' AND s.is_active = 1
+               ORDER BY r.published_at DESC
+               LIMIT 60`
+            ).all<RawQueueRow>()
+          ).results ?? []
+        : [];
+
+    const queue = selectDiverseQueueItems(
+      candidateRows.filter((row) => !isNonNewsEvergreenUrl(row.canonical_url)),
+      runCap
+    );
 
     const siteUrl = env.SITE_URL || BRAND.siteUrl;
 
@@ -367,6 +444,24 @@ export async function runHourlyNewsPipeline(
         const nowIso = new Date().toISOString();
         const trendScore = calculateTrendingScore({ views: 1, publishedAtIso: nowIso });
 
+        const sourceAgeMs = Date.now() - new Date(item.published_at).getTime();
+        const isBreaking =
+          gate.decision === 'published' &&
+          article.articleType === 'news' &&
+          !Number.isNaN(sourceAgeMs) &&
+          sourceAgeMs >= 0 &&
+          sourceAgeMs <= 4 * 3600 * 1000 &&
+          (item.reliability_tier === 'official' || item.reliability_tier === 'high')
+            ? 1
+            : 0;
+        const isEditorsPick =
+          gate.decision === 'published' &&
+          (article.articleType === 'explainer' ||
+            article.articleType === 'analysis' ||
+            (article.keyTakeaways.length >= 3 && article.faq.length >= 2))
+            ? 1
+            : 0;
+
         await env.DB.prepare(
           `INSERT INTO articles (
             id, slug, language, headline, subheading, summary, key_takeaways, body_html,
@@ -374,8 +469,9 @@ export async function runHourlyNewsPipeline(
             article_type, category_id, author_id, featured_image_url, featured_image_alt,
             featured_image_credit, reading_time_minutes, seo_title, meta_description,
             workflow_status, verification_status, review_reasons, is_ai_assisted,
+            is_breaking, is_editors_pick,
             source_published_at, published_at, trending_score, dedup_hash
-          ) VALUES (?, ?, 'en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+          ) VALUES (?, ?, 'en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`
         )
           .bind(
             articleId,
@@ -401,6 +497,8 @@ export async function runHourlyNewsPipeline(
             gate.decision,
             gate.verificationStatus,
             JSON.stringify(gate.reasons),
+            isBreaking,
+            isEditorsPick,
             item.published_at,
             gate.decision === 'published' ? nowIso : null,
             trendScore,
@@ -446,8 +544,9 @@ export async function runHourlyNewsPipeline(
                   background_context, why_it_matters, article_type, category_id, author_id,
                   featured_image_url, featured_image_alt, featured_image_credit, reading_time_minutes,
                   seo_title, meta_description, workflow_status, verification_status, is_ai_assisted,
+                  is_breaking, is_editors_pick,
                   source_published_at, published_at, trending_score, dedup_hash
-                ) VALUES (?, ?, 'hi', ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, 'published', ?, 1, ?, ?, ?, ?)`
+                ) VALUES (?, ?, 'hi', ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, 'published', ?, 1, ?, ?, ?, ?, ?, ?)`
               )
                 .bind(
                   hiId,
@@ -468,6 +567,8 @@ export async function runHourlyNewsPipeline(
                   translation.seoTitle || translation.headline.slice(0, 68),
                   translation.metaDescription || translation.summary.slice(0, 155),
                   gate.verificationStatus,
+                  isBreaking,
+                  isEditorsPick,
                   item.published_at,
                   nowIso,
                   trendScore,
@@ -519,7 +620,7 @@ export async function runHourlyNewsPipeline(
 
     const status = processingFailures ? 'partial' : 'completed';
     const note = processingFailures ? `${processingFailures} queued items failed processing` : undefined;
-    await finishJob(env.DB, jobId, status, discovered, rejected, published, pendingReview, tokensUsed, startedMs, note);
+    await finishJob(env.DB, jobId, status, discovered, rejected, published, pendingReview, tokensUsed, startedMs, note, { cleanup });
     return {
       jobId,
       status,
@@ -530,6 +631,7 @@ export async function runHourlyNewsPipeline(
       rejected,
       tokensUsed,
       macroSynced,
+      cleanupDeleted,
       durationMs: Date.now() - startedMs,
     };
   } catch (fatal) {
@@ -544,6 +646,7 @@ export async function runHourlyNewsPipeline(
       rejected,
       tokensUsed,
       macroSynced,
+      cleanupDeleted,
       durationMs: Date.now() - startedMs,
       note: msg,
     };
@@ -551,6 +654,8 @@ export async function runHourlyNewsPipeline(
     await releaseJobLock(env.DB, lockName, jobId);
   }
 }
+
+export const runHourlyNewsPipeline = runHalfHourlyNewsPipeline;
 
 async function finishJob(
   db: D1Database,
@@ -562,33 +667,45 @@ async function finishJob(
   pendingReview: number,
   tokensUsed: number,
   startedMs: number,
-  errorMessage?: string
+  errorMessage?: string,
+  metadata?: Record<string, unknown>
 ) {
   await db
     .prepare(
       `UPDATE automation_jobs
        SET status = ?, stories_discovered = ?, stories_rejected = ?, stories_published = ?,
            stories_pending_review = ?, ai_tokens_used = ?, duration_ms = ?, error_message = ?,
-           finished_at = datetime('now')
+           metadata_json = ?, finished_at = datetime('now')
        WHERE id = ?`
     )
-    .bind(status, discovered, rejected, published, pendingReview, tokensUsed, Date.now() - startedMs, errorMessage ?? null, jobId)
+    .bind(
+      status,
+      discovered,
+      rejected,
+      published,
+      pendingReview,
+      tokensUsed,
+      Date.now() - startedMs,
+      errorMessage ?? null,
+      JSON.stringify(metadata ?? {}),
+      jobId
+    )
     .run();
 }
 
 export async function runWatchdogCheck(env: Env): Promise<{ healthy: boolean; message: string }> {
   const row = await env.DB.prepare(
     `SELECT started_at, status FROM automation_jobs
-     WHERE job_type = 'hourly_ingestion' AND status IN ('completed', 'partial')
+     WHERE job_type IN ('half_hourly_ingestion', 'hourly_ingestion') AND status IN ('completed', 'partial')
      ORDER BY started_at DESC LIMIT 1`
   ).first<{ started_at: string; status: string }>();
 
-  const twoHoursMs = 2 * 3600 * 1000;
-  const lastMs = row?.started_at ? new Date(row.started_at + 'Z').getTime() : 0;
-  const stale = !row || Date.now() - lastMs > twoHoursMs;
+  const maxStaleMs = 90 * 60 * 1000;
+  const lastMs = row?.started_at ? new Date(row.started_at + (row.started_at.endsWith('Z') ? '' : 'Z')).getTime() : 0;
+  const stale = !row || Date.now() - lastMs > maxStaleMs;
 
   if (stale) {
-    const message = `[T4G News Alert] No successful hourly ingestion run in >2 hours. Last run: ${row?.started_at || 'never'}.`;
+    const message = `[T4G News Alert] No successful half-hourly ingestion run in >90 minutes. Last run: ${row?.started_at || 'never'}.`;
     if (env.ALERT_WEBHOOK_URL) {
       await fetch(env.ALERT_WEBHOOK_URL, {
         method: 'POST',

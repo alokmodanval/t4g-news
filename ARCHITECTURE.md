@@ -2,7 +2,7 @@
 
 ## Monorepo Layout
 - `apps/web`: Hono SSR web application + REST API deployed via Cloudflare Pages Functions (`functions/[[route]].ts`) or Workers Static Assets (`wrangler.workers.toml`).
-- `apps/news-worker`: Standalone Cloudflare Cron Worker (`0 * * * *` hourly pipeline + `30 */2 * * *` watchdog).
+- `apps/news-worker`: Standalone Cloudflare Cron Worker (`*/30 * * * *` half-hourly pipeline + 7-day auto-retention + `15 */2 * * *` watchdog).
 - `packages/ai`: Provider-independent AI abstraction with `GeminiProvider` (`GEMINI_API_KEY`) as primary provider.
 - `packages/database`: Cloudflare D1 query helpers, FTS5 full-text search, distributed locks, audit logging.
 - `packages/news-ingestion`: RSS 2.0 / Atom / JSON Feed parser with SSRF protection, ETag conditional fetching, and similarity deduplication.

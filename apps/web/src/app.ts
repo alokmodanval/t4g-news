@@ -5,7 +5,9 @@ import {
   getActiveCategories,
   getActiveNewsSources,
   getArticlesByAuthorId,
+  getArticlesBySlugs,
   getArticlesByTagSlug,
+  getArticleTranslationSlug,
   getAuthorBySlug,
   getMacroIndicators,
   getArticleBySlug,
@@ -15,7 +17,9 @@ import {
   getNovelChapters,
   getNovels,
   getPublishedArticles,
+  getRetentionStats,
   logAuditAction,
+  pruneOldNewsData,
   searchArticlesFTS,
 } from '@t4g/database';
 import {
@@ -53,11 +57,13 @@ import {
   renderLegalPageBody,
   renderEbookReaderBody,
   renderListingPageBody,
+  renderLiveWireBody,
   renderMacroPulseBar,
   renderNovelChapterBody,
+  renderSavedAndPreferencesBody,
   renderSourcesRegistryBody,
 } from '@t4g/ui';
-import { runHourlyNewsPipeline } from '@t4g/automation';
+import { runHalfHourlyNewsPipeline } from '@t4g/automation';
 
 interface SessionUser {
   id: string;
@@ -168,8 +174,9 @@ app.get('/sitemap-categories.xml', async (c) => {
 app.get('/sitemap-pages.xml', (c) => {
   const siteUrl = c.env.SITE_URL || BRAND.siteUrl;
   const staticPaths = [
-    '/', '/hi', '/latest', '/trending', '/briefing', '/explainers', '/fact-checks',
-    '/ebooks', '/novels', '/about', '/contact', '/editorial-policy', '/corrections-policy',
+    '/', '/hi', '/live', '/hi/live', '/latest', '/hi/latest', '/trending', '/hi/trending',
+    '/briefing', '/explainers', '/fact-checks',
+    '/ebooks', '/novels', '/sources', '/about', '/contact', '/editorial-policy', '/corrections-policy',
     '/fact-checking-policy', '/ai-disclosure', '/privacy-policy', '/terms', '/grievance',
   ];
   return c.body(
@@ -235,24 +242,26 @@ async function renderHome(c: any, lang: SupportedLanguage) {
       getActiveCategories(c.env.DB),
       getPublishedArticles(c.env.DB, { language: lang, limit: 12 }),
       getPublishedArticles(c.env.DB, { language: lang, orderBy: 'trending', limit: 4 }),
-      getPublishedArticles(c.env.DB, { language: lang, categorySlug: 'artificial-intelligence', limit: 3 }),
-      getPublishedArticles(c.env.DB, { language: lang, categorySlug: 'india', limit: 3 }),
+      getPublishedArticles(c.env.DB, { language: lang, categorySlugs: ['artificial-intelligence', 'technology', 'startups'], limit: 3 }),
+      getPublishedArticles(c.env.DB, { language: lang, categorySlugs: ['india', 'india-progress', 'world', 'geopolitics'], limit: 3 }),
       getPublishedArticles(c.env.DB, { language: lang, editorsPickOnly: true, limit: 3 }),
-      getPublishedArticles(c.env.DB, { language: lang, breakingOnly: true, limit: 2 }),
+      getPublishedArticles(c.env.DB, { language: lang, breakingOnly: true, limit: 4 }),
       getEbooks(c.env.DB, 4),
       getNovels(c.env.DB, 4),
       getMacroIndicators(c.env.DB),
     ]);
 
+  const tickerArticles = breaking.length > 0 ? breaking : latest.slice(0, 3);
   const html = renderLayout({
     title: lang === 'hi' ? `${BRAND.name} हिन्दी — ताज़ा खबरें और एक्सप्लेनर्स` : `${BRAND.name} — ${BRAND.tagline}`,
     description: 'Verified India, World, AI, Technology, Finance, Education, Space, and Gujarat news and explainers by T4G News.',
     canonicalPath: lang === 'hi' ? '/hi' : '/',
     alternateEnPath: '/',
     alternateHiPath: '/hi',
+    switchLangUrl: lang === 'hi' ? '/' : '/hi',
     language: lang,
     categories,
-    breakingArticles: breaking,
+    breakingArticles: tickerArticles,
     siteUrl,
     gscVerification: c.env.GSC_SITE_VERIFICATION,
     cfAnalyticsToken: c.env.CF_WEB_ANALYTICS_TOKEN,
@@ -264,6 +273,51 @@ async function renderHome(c: any, lang: SupportedLanguage) {
 
 app.get('/', (c) => renderHome(c, 'en'));
 app.get('/hi', (c) => renderHome(c, 'hi'));
+
+async function renderLiveWire(c: any, lang: SupportedLanguage) {
+  const activeCategory = c.req.query('category') || undefined;
+  const [categories, articles] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getPublishedArticles(c.env.DB, { language: lang, categorySlug: activeCategory, hoursAgo: 48, limit: 30 }),
+  ]);
+  const prefix = lang === 'hi' ? '/hi' : '';
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `लाइव समाचार वायर — ${BRAND.name}` : `Live News Wire — ${BRAND.name}`,
+      description: 'Real-time verified news wire updated every 30 minutes on T4G News.',
+      canonicalPath: `${prefix}/live`,
+      alternateEnPath: '/live',
+      alternateHiPath: '/hi/live',
+      switchLangUrl: lang === 'hi' ? '/live' : '/hi/live',
+      language: lang,
+      categories,
+      bodyHtml: renderLiveWireBody({ articles, categories, activeCategory, lang }),
+    })
+  );
+}
+
+app.get('/live', (c) => renderLiveWire(c, 'en'));
+app.get('/hi/live', (c) => renderLiveWire(c, 'hi'));
+
+async function renderSavedPage(c: any, lang: SupportedLanguage) {
+  const categories = await getActiveCategories(c.env.DB);
+  const prefix = lang === 'hi' ? '/hi' : '';
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `सहेजे गए लेख और मेरी पसंद — ${BRAND.name}` : `Saved Stories & Topics — ${BRAND.name}`,
+      description: 'Manage your bookmarked articles, reading history, and personalized news topics.',
+      canonicalPath: `${prefix}/saved`,
+      switchLangUrl: lang === 'hi' ? '/saved' : '/hi/saved',
+      language: lang,
+      noindex: true,
+      categories,
+      bodyHtml: renderSavedAndPreferencesBody({ categories, lang }),
+    })
+  );
+}
+
+app.get('/saved', (c) => renderSavedPage(c, 'en'));
+app.get('/hi/saved', (c) => renderSavedPage(c, 'hi'));
 
 async function renderArticleRoute(c: any, lang: SupportedLanguage) {
   const slug = c.req.param('slug');
@@ -279,6 +333,7 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
         title: `Article Not Found — ${BRAND.name}`,
         description: 'The requested article could not be found.',
         canonicalPath: c.req.path,
+        language: lang,
         noindex: true,
         categories,
         bodyHtml: '<div class="empty-state" style="margin:40px 0;"><h1>404 — Article Not Found</h1><p><a class="btn btn-primary" href="/">Return to Homepage</a></p></div>',
@@ -292,17 +347,26 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
     c.env.DB.prepare('UPDATE articles SET view_count = view_count + 1 WHERE id = ?').bind(article.id).run()
   );
 
-  const [sources, related] = await Promise.all([
+  const otherLang: SupportedLanguage = lang === 'hi' ? 'en' : 'hi';
+  const [sources, related, translatedSlug] = await Promise.all([
     getArticleSources(c.env.DB, article.id),
     getPublishedArticles(c.env.DB, { language: lang, categorySlug: article.category_slug, limit: 4 }),
+    getArticleTranslationSlug(c.env.DB, article.id, otherLang),
   ]);
 
   const extras = parseArticleExtras(article);
   const prefix = lang === 'hi' ? '/hi' : '';
+  const enPath = lang === 'en' ? `/news/${article.slug}` : translatedSlug ? `/news/${translatedSlug}` : undefined;
+  const hiPath = lang === 'hi' ? `/hi/news/${article.slug}` : translatedSlug ? `/hi/news/${translatedSlug}` : undefined;
+  const switchLangUrl = lang === 'hi' ? enPath || '/' : hiPath || '/hi';
+
   const html = renderLayout({
     title: article.seo_title || `${article.headline} | ${BRAND.name}`,
     description: article.meta_description || article.summary,
     canonicalPath: `${prefix}/news/${article.slug}`,
+    alternateEnPath: enPath,
+    alternateHiPath: hiPath,
+    switchLangUrl,
     language: lang,
     ogType: 'article',
     ogImage: article.featured_image_url,
@@ -324,6 +388,7 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
       sources,
       related: related.filter((r) => r.id !== article.id),
       siteUrl,
+      translatedSlug,
     }),
   });
   return c.html(html, 200, { 'Cache-Control': 'public, max-age=180, stale-while-revalidate=600' });
@@ -332,75 +397,141 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
 app.get('/news/:slug', (c) => renderArticleRoute(c, 'en'));
 app.get('/hi/news/:slug', (c) => renderArticleRoute(c, 'hi'));
 
-app.get('/category/:slug', async (c) => {
+async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
   const slug = c.req.param('slug');
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const pageSize = 18;
   const categories = await getActiveCategories(c.env.DB);
   const cat = categories.find((x) => x.slug === slug);
   if (!cat) return c.notFound();
-  const articles = await getPublishedArticles(c.env.DB, { categorySlug: slug, limit: 24 });
+  const rows = await getPublishedArticles(c.env.DB, {
+    language: lang,
+    categorySlug: slug,
+    limit: pageSize + 1,
+    offset: (page - 1) * pageSize,
+  });
+  const hasNext = rows.length > pageSize;
+  const articles = rows.slice(0, pageSize);
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const catName = lang === 'hi' ? cat.name_hi : cat.name_en;
+  const catDesc = lang === 'hi' ? cat.description_hi : cat.description_en;
+
   return c.html(
     renderLayout({
-      title: `${cat.name_en} News — ${BRAND.name}`,
-      description: cat.description_en || `Latest ${cat.name_en} news and explainers on ${BRAND.name}.`,
-      canonicalPath: `/category/${slug}`,
+      title: `${catName} ${lang === 'hi' ? 'समाचार' : 'News'} — ${BRAND.name}`,
+      description: catDesc || `Latest ${cat.name_en} news and explainers on ${BRAND.name}.`,
+      canonicalPath: `${prefix}/category/${slug}`,
+      alternateEnPath: `/category/${slug}`,
+      alternateHiPath: `/hi/category/${slug}`,
+      switchLangUrl: lang === 'hi' ? `/category/${slug}` : `/hi/category/${slug}`,
+      language: lang,
       noindex: articles.length === 0,
       categories,
-      bodyHtml: renderListingPageBody({ title: cat.name_en, description: cat.description_en, articles }),
+      bodyHtml: renderListingPageBody({
+        title: catName,
+        description: catDesc,
+        articles,
+        lang,
+        page,
+        hasNext,
+        basePath: `${prefix}/category/${slug}`,
+      }),
     })
   );
-});
+}
 
-const sectionRoutes: Array<{ path: string; title: string; opts: Parameters<typeof getPublishedArticles>[1] }> = [
-  { path: '/latest', title: 'Latest News', opts: { orderBy: 'latest', limit: 24 } },
-  { path: '/trending', title: 'Trending News', opts: { orderBy: 'trending', limit: 24 } },
-  { path: '/breaking', title: 'Breaking News', opts: { breakingOnly: true, limit: 20 } },
-  { path: '/briefing', title: 'Daily News Briefing', opts: { articleType: 'briefing', limit: 20 } },
-  { path: '/explainers', title: 'Explainers', opts: { articleType: 'explainer', limit: 24 } },
-  { path: '/fact-checks', title: 'Fact Checks', opts: { articleType: 'fact_check', limit: 24 } },
-  { path: '/opinion', title: 'Opinion & Analysis', opts: { articleType: 'opinion', limit: 24 } },
+app.get('/category/:slug', (c) => renderCategoryRoute(c, 'en'));
+app.get('/hi/category/:slug', (c) => renderCategoryRoute(c, 'hi'));
+
+const sectionRoutes: Array<{ path: string; titleEn: string; titleHi: string; opts: Parameters<typeof getPublishedArticles>[1] }> = [
+  { path: '/latest', titleEn: 'Latest News', titleHi: 'ताज़ा खबरें', opts: { orderBy: 'latest' } },
+  { path: '/trending', titleEn: 'Trending News', titleHi: 'ट्रेंडिंग न्यूज़', opts: { orderBy: 'trending' } },
+  { path: '/breaking', titleEn: 'Breaking News', titleHi: 'ब्रेकिंग न्यूज़', opts: { breakingOnly: true } },
+  { path: '/briefing', titleEn: 'Daily News Briefing', titleHi: 'दैनिक समाचार ब्रीफिंग', opts: { articleType: 'briefing' } },
+  { path: '/explainers', titleEn: 'Explainers', titleHi: 'एक्सप्लेनर्स', opts: { articleType: 'explainer' } },
+  { path: '/fact-checks', titleEn: 'Fact Checks', titleHi: 'फैक्ट चेक', opts: { articleType: 'fact_check' } },
+  { path: '/opinion', titleEn: 'Opinion & Analysis', titleHi: 'विचार और विश्लेषण', opts: { articleType: 'opinion' } },
 ];
 
 for (const sec of sectionRoutes) {
-  app.get(sec.path, async (c) => {
-    const [categories, articles] = await Promise.all([
+  const handleSection = async (c: any, lang: SupportedLanguage) => {
+    const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+    const pageSize = 18;
+    const [categories, rows] = await Promise.all([
       getActiveCategories(c.env.DB),
-      getPublishedArticles(c.env.DB, sec.opts),
+      getPublishedArticles(c.env.DB, { ...sec.opts, language: lang, limit: pageSize + 1, offset: (page - 1) * pageSize }),
     ]);
+    const hasNext = rows.length > pageSize;
+    const articles = rows.slice(0, pageSize);
+    const prefix = lang === 'hi' ? '/hi' : '';
+    const title = lang === 'hi' ? sec.titleHi : sec.titleEn;
+
     return c.html(
       renderLayout({
-        title: `${sec.title} — ${BRAND.name}`,
-        description: `${sec.title} on ${BRAND.name}.`,
-        canonicalPath: sec.path,
+        title: `${title} — ${BRAND.name}`,
+        description: `${sec.titleEn} on ${BRAND.name}.`,
+        canonicalPath: `${prefix}${sec.path}`,
+        alternateEnPath: sec.path,
+        alternateHiPath: `/hi${sec.path}`,
+        switchLangUrl: lang === 'hi' ? sec.path : `/hi${sec.path}`,
+        language: lang,
         categories,
-        bodyHtml: renderListingPageBody({ title: sec.title, articles }),
+        bodyHtml: renderListingPageBody({
+          title,
+          articles,
+          lang,
+          page,
+          hasNext,
+          basePath: `${prefix}${sec.path}`,
+        }),
       })
     );
-  });
+  };
+  app.get(sec.path, (c) => handleSection(c, 'en'));
+  app.get(`/hi${sec.path}`, (c) => handleSection(c, 'hi'));
 }
 
-app.get('/search', async (c) => {
+async function renderSearchRoute(c: any, langDefault: SupportedLanguage) {
   const q = (c.req.query('q') || '').trim();
-  const lang = c.req.query('lang') || undefined;
-  const [categories, articles] = await Promise.all([
+  const langQuery = c.req.query('lang');
+  const lang = (langQuery === 'hi' ? 'hi' : langQuery === 'en' ? 'en' : langDefault === 'hi' ? 'hi' : undefined) as
+    | SupportedLanguage
+    | undefined;
+  const uiLang: SupportedLanguage = langDefault;
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const pageSize = 18;
+  const [categories, rows] = await Promise.all([
     getActiveCategories(c.env.DB),
-    q ? searchArticlesFTS(c.env.DB, q, { language: lang, limit: 24 }) : Promise.resolve([]),
+    q ? searchArticlesFTS(c.env.DB, q, { language: lang, limit: pageSize + 1, offset: (page - 1) * pageSize }) : Promise.resolve([]),
   ]);
+  const hasNext = rows.length > pageSize;
+  const articles = rows.slice(0, pageSize);
+  const prefix = uiLang === 'hi' ? '/hi' : '';
   return c.html(
     renderLayout({
       title: q ? `Search: ${q} — ${BRAND.name}` : `Search — ${BRAND.name}`,
       description: `Search verified articles and explainers on ${BRAND.name}.`,
-      canonicalPath: '/search',
+      canonicalPath: `${prefix}/search`,
+      switchLangUrl: uiLang === 'hi' ? '/search' : '/hi/search',
+      language: uiLang,
       noindex: true,
       categories,
       bodyHtml: renderListingPageBody({
-        title: q ? `Search results for "${q}"` : 'Search T4G News',
+        title: q ? (uiLang === 'hi' ? `"${q}" के लिए खोज परिणाम` : `Search results for "${q}"`) : uiLang === 'hi' ? 'T4G न्यूज़ खोजें' : 'Search T4G News',
         articles,
         query: q,
+        lang: uiLang,
         categories,
+        page,
+        hasNext,
+        basePath: `${prefix}/search`,
       }),
     })
   );
-});
+}
+
+app.get('/search', (c) => renderSearchRoute(c, 'en'));
+app.get('/hi/search', (c) => renderSearchRoute(c, 'hi'));
 
 app.get('/ebooks', async (c) => {
   const [categories, ebooks] = await Promise.all([getActiveCategories(c.env.DB), getEbooks(c.env.DB, 30)]);
@@ -417,7 +548,7 @@ app.get('/ebooks', async (c) => {
                 (b) => `<div class="card"><div class="card-body"><span class="badge">${escapeHtml(b.license_type || '')}</span><h2 class="card-title"><a href="/ebooks/${escapeHtml(b.slug || '')}">${escapeHtml(b.title || '')}</a></h2><p class="card-summary">${escapeHtml(b.description || '')}</p><div class="card-meta">${escapeHtml(b.author_name || '')} &middot; ${b.reading_time_minutes} min</div></div></div>`
               )
               .join('')}</div>`
-          : '<div class="empty-state">No ebooks published yet. Add licensed or original ebooks from the Admin Dashboard.</div>'
+          : '<div class="empty-state">Our curated digital ebooks collection is coming soon. Explore <a href="/explainers" style="text-decoration:underline;">T4G Explainers</a> in the meantime.</div>'
       }</section>`,
     })
   );
@@ -438,7 +569,7 @@ app.get('/novels', async (c) => {
                 (n) => `<div class="card"><div class="card-body"><span class="badge">${escapeHtml(n.genre || '')}</span><h2 class="card-title"><a href="/novels/${escapeHtml(n.slug || '')}">${escapeHtml(n.title || '')}</a></h2><p class="card-summary">${escapeHtml(n.synopsis || '')}</p><div class="card-meta">${escapeHtml(n.author_name || '')}</div></div></div>`
               )
               .join('')}</div>`
-          : '<div class="empty-state">No novels published yet. Add authorized novels from the Admin Dashboard.</div>'
+          : '<div class="empty-state">Serialized original and public-domain stories are launching soon. Browse <a href="/latest" style="text-decoration:underline;">Latest News</a> in the meantime.</div>'
       }</section>`,
     })
   );
@@ -482,6 +613,7 @@ app.get('/admin', async (c) => {
 app.get('/account', async (c) => {
   const categories = await getActiveCategories(c.env.DB);
   const user = c.get('user');
+  const hasGoogleOAuth = Boolean(c.env.GOOGLE_OAUTH_CLIENT_ID);
   return c.html(
     renderLayout({
       title: `Reader Account — ${BRAND.name}`,
@@ -491,18 +623,66 @@ app.get('/account', async (c) => {
       categories,
       bodyHtml: `<section class="article-wrap"><h1>Reader Account</h1>${
         user
-          ? `<p>Signed in as <strong>${escapeHtml(user.display_name || '')}</strong> (${escapeHtml(user.email || '')}) &middot; Role: ${escapeHtml(user.role_name || '')}</p>
-             <div style="display:flex;gap:10px;flex-wrap:wrap;">
-               <a class="btn" href="/api/user/export">Export My Data (JSON)</a>
-               <button class="btn" onclick="fetch('/api/auth/logout',{method:'POST'}).then(()=>location.reload())">Sign Out</button>
+          ? `<div class="callout" style="margin-bottom:20px;">
+               <p style="margin:0 0 12px;">Signed in as <strong>${escapeHtml(user.display_name || '')}</strong> (${escapeHtml(user.email || '')}) &middot; Role: <span class="badge">${escapeHtml(user.role_name || '')}</span></p>
+               <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                 <a class="btn btn-primary btn-sm" href="/saved">Saved Articles &amp; Topics</a>
+                 <a class="btn btn-sm" href="/api/user/export">Export My Data (JSON)</a>
+                 ${['admin', 'editor', 'author', 'reviewer'].includes(user.role_name) ? '<a class="btn btn-sm" href="/admin">Newsroom Admin</a>' : ''}
+                 <button class="btn btn-sm" onclick="fetch('/api/auth/logout',{method:'POST'}).then(()=>location.reload())">Sign Out</button>
+                 <button class="btn btn-sm" style="color:var(--accent);" onclick="if(confirm('Permanently delete your account and personal data?'))fetch('/api/user/delete',{method:'DELETE'}).then(()=>location.reload())">Delete Account</button>
+               </div>
              </div>`
-          : `<p>Reading news on T4G News never requires an account. Sign in to sync bookmarks across devices.</p>
-             <form id="user-login" class="card" style="padding:20px;display:grid;gap:10px;max-width:400px;">
+          : `<p>Reading news on T4G News never requires an account. Sign in or create a free account to sync bookmarks across devices, or visit <a href="/saved" style="text-decoration:underline;">Saved &amp; Topics</a> anytime.</p>
+             <div class="pill-row">
+               <button class="pill-btn active" type="button" id="tab-signin">Sign In</button>
+               <button class="pill-btn" type="button" id="tab-register">Create Account</button>
+             </div>
+             <form id="user-login" class="card" style="padding:20px;display:grid;gap:10px;max-width:420px;">
                <input class="input" type="email" name="email" required placeholder="Email" />
                <input class="input" type="password" name="password" required placeholder="Password" />
                <button class="btn btn-primary" type="submit">Sign In</button>
+               ${hasGoogleOAuth ? '<a class="btn" href="/api/auth/google">Continue with Google</a>' : ''}
+               <div id="user-login-msg" style="font-size:13px;color:var(--accent);"></div>
              </form>
-             <script>document.getElementById('user-login')?.addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email'),password:f.get('password')})});if(r.ok)location.reload();else alert('Invalid credentials');});</script>`
+             <form id="user-register" class="card" style="padding:20px;display:none;gap:10px;max-width:420px;">
+               <input class="input" type="text" name="display_name" required placeholder="Display Name" />
+               <input class="input" type="email" name="email" required placeholder="Email" />
+               <input class="input" type="password" name="password" required minlength="10" placeholder="Password (min 10 chars)" />
+               <button class="btn btn-primary" type="submit">Create Reader Account</button>
+               <div id="user-register-msg" style="font-size:13px;color:var(--accent);"></div>
+             </form>
+             <script>
+               (function(){
+                 const tIn = document.getElementById('tab-signin');
+                 const tReg = document.getElementById('tab-register');
+                 const fIn = document.getElementById('user-login');
+                 const fReg = document.getElementById('user-register');
+                 tIn?.addEventListener('click', ()=>{ tIn.classList.add('active'); tReg.classList.remove('active'); fIn.style.display='grid'; fReg.style.display='none'; });
+                 tReg?.addEventListener('click', ()=>{ tReg.classList.add('active'); tIn.classList.remove('active'); fReg.style.display='grid'; fIn.style.display='none'; });
+                 fIn?.addEventListener('submit', async e => {
+                   e.preventDefault();
+                   const f = new FormData(e.target);
+                   const r = await fetch('/api/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:f.get('email'),password:f.get('password')}) });
+                   const d = await r.json();
+                   if (r.ok) location.reload();
+                   else document.getElementById('user-login-msg').textContent = d.error || 'Invalid credentials';
+                 });
+                 fReg?.addEventListener('submit', async e => {
+                   e.preventDefault();
+                   const f = new FormData(e.target);
+                   const payload = { display_name: f.get('display_name'), email: f.get('email'), password: f.get('password') };
+                   const r = await fetch('/api/auth/register', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+                   const d = await r.json();
+                   if (r.ok) {
+                     await fetch('/api/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:payload.email,password:payload.password}) });
+                     location.reload();
+                   } else {
+                     document.getElementById('user-register-msg').textContent = d.error || 'Could not register';
+                   }
+                 });
+               })();
+             </script>`
       }</section>`,
     })
   );
@@ -562,9 +742,25 @@ app.get('/api/health', async (c) => {
 app.get('/api/articles', async (c) => {
   const lang = (c.req.query('lang') === 'hi' ? 'hi' : 'en') as SupportedLanguage;
   const categorySlug = c.req.query('category') || undefined;
+  const categoriesParam = c.req.query('categories') || '';
+  const categorySlugs = categoriesParam
+    ? categoriesParam.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined;
   const limit = parseInt(c.req.query('limit') || '12', 10);
-  const articles = await getPublishedArticles(c.env.DB, { language: lang, categorySlug, limit });
+  const articles = await getPublishedArticles(c.env.DB, { language: lang, categorySlug, categorySlugs, limit });
   return c.json({ articles });
+});
+
+app.get('/api/articles/by-slugs', async (c) => {
+  const raw = c.req.query('slugs') || '';
+  const slugs = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const articles = await getArticlesBySlugs(c.env.DB, slugs);
+  return c.json({ articles });
+});
+
+app.get('/api/auth/me', (c) => {
+  const user = c.get('user');
+  return c.json({ authenticated: Boolean(user), user: user ?? null });
 });
 
 app.post('/api/newsletter/subscribe', async (c) => {
@@ -738,16 +934,18 @@ app.use('/api/admin/*', async (c, next) => {
 });
 
 app.get('/api/admin/overview', async (c) => {
-  const [pub, pend, draft, srcs, tokensToday, categories, pendingList, sources, jobs] = await Promise.all([
+  const [pub, pend, draft, srcs, tokensToday, categories, pendingList, recentArticles, sources, jobs, retention] = await Promise.all([
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM articles WHERE workflow_status IN ('published','updated','corrected')").first<{ n: number }>(),
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM articles WHERE workflow_status = 'pending_review'").first<{ n: number }>(),
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM articles WHERE workflow_status = 'draft'").first<{ n: number }>(),
     c.env.DB.prepare('SELECT COUNT(*) AS n FROM news_sources WHERE is_active = 1').first<{ n: number }>(),
     getDailyAiTokensUsed(c.env.DB),
     getActiveCategories(c.env.DB),
-    c.env.DB.prepare("SELECT id, headline, review_reasons, created_at FROM articles WHERE workflow_status = 'pending_review' ORDER BY created_at DESC LIMIT 20").all(),
+    c.env.DB.prepare("SELECT id, headline, review_reasons, created_at FROM articles WHERE workflow_status = 'pending_review' ORDER BY created_at DESC LIMIT 25").all(),
+    c.env.DB.prepare("SELECT id, slug, language, headline, workflow_status, is_breaking, is_editors_pick, published_at FROM articles ORDER BY created_at DESC LIMIT 20").all(),
     c.env.DB.prepare('SELECT id, name, reliability_tier, is_active, failure_count, last_success_at FROM news_sources ORDER BY name ASC').all(),
     c.env.DB.prepare('SELECT * FROM automation_jobs ORDER BY started_at DESC LIMIT 15').all(),
+    getRetentionStats(c.env.DB, 7),
   ]);
 
   return c.json({
@@ -759,11 +957,84 @@ app.get('/api/admin/overview', async (c) => {
       ai_tokens_today: tokensToday,
       last_job_status: (jobs.results?.[0] as any)?.status ?? 'Never',
     },
+    retention,
     categories,
     pending: pendingList.results ?? [],
+    recentArticles: recentArticles.results ?? [],
     sources: sources.results ?? [],
     jobs: jobs.results ?? [],
   });
+});
+
+app.post('/api/admin/articles/bulk-approve', async (c) => {
+  const user = c.get('user')!;
+  if (!hasPermission(user.role_name, 'articles:publish')) {
+    return c.json({ error: 'Publish permission required' }, 403);
+  }
+  const res = await c.env.DB.prepare(
+    `UPDATE articles
+     SET workflow_status = 'published', published_at = COALESCE(published_at, datetime('now')), updated_at = datetime('now')
+     WHERE workflow_status = 'pending_review'`
+  ).run();
+  const approved = res.meta?.changes ?? 0;
+  await logAuditAction(c.env.DB, {
+    actorUserId: user.id,
+    action: 'articles_bulk_approved',
+    entityType: 'article',
+    details: { approved },
+  });
+  return c.json({ ok: true, approved });
+});
+
+app.patch('/api/admin/articles/:id/flags', async (c) => {
+  const user = c.get('user')!;
+  if (!hasPermission(user.role_name, 'articles:edit')) {
+    return c.json({ error: 'Edit permission required' }, 403);
+  }
+  const id = c.req.param('id');
+  const body = await c.req.json<{ is_breaking?: number; is_editors_pick?: number }>();
+  if (typeof body.is_breaking === 'number') {
+    await c.env.DB.prepare("UPDATE articles SET is_breaking = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(body.is_breaking ? 1 : 0, id)
+      .run();
+  }
+  if (typeof body.is_editors_pick === 'number') {
+    await c.env.DB.prepare("UPDATE articles SET is_editors_pick = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(body.is_editors_pick ? 1 : 0, id)
+      .run();
+  }
+  return c.json({ ok: true });
+});
+
+app.delete('/api/admin/articles/:id', async (c) => {
+  const user = c.get('user')!;
+  if (!hasPermission(user.role_name, 'articles:archive')) {
+    return c.json({ error: 'Archive/Delete permission required' }, 403);
+  }
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM articles WHERE id = ?').bind(id).run();
+  await logAuditAction(c.env.DB, {
+    actorUserId: user.id,
+    action: 'article_deleted',
+    entityType: 'article',
+    entityId: id,
+  });
+  return c.json({ ok: true });
+});
+
+app.post('/api/admin/retention/cleanup', async (c) => {
+  const user = c.get('user')!;
+  if (!hasPermission(user.role_name, 'automation:manage')) {
+    return c.json({ error: 'Automation permission required' }, 403);
+  }
+  const result = await pruneOldNewsData(c.env.DB, 7);
+  await logAuditAction(c.env.DB, {
+    actorUserId: user.id,
+    action: 'retention_cleanup',
+    entityType: 'database',
+    details: result as unknown as Record<string, unknown>,
+  });
+  return c.json({ ok: true, ...result });
 });
 
 app.post('/api/admin/articles', async (c) => {
@@ -865,7 +1136,7 @@ app.post('/api/admin/automation/trigger', async (c) => {
   if (!hasPermission(user.role_name, 'automation:manage')) {
     return c.json({ error: 'Automation permission required' }, 403);
   }
-  const summary = await runHourlyNewsPipeline(c.env, 'manual');
+  const summary = await runHalfHourlyNewsPipeline(c.env, 'manual');
   await logAuditAction(c.env.DB, {
     actorUserId: user.id,
     action: 'automation_manual_trigger',
@@ -929,18 +1200,20 @@ app.get('/novels/:slug/:chapter{chapter-[0-9]+}', async (c) => {
 
 app.get('/topic/:slug', async (c) => {
   const slug = c.req.param('slug');
+  const lang = (c.req.query('lang') === 'hi' ? 'hi' : 'en') as SupportedLanguage;
   const [categories, articles] = await Promise.all([
     getActiveCategories(c.env.DB),
-    getArticlesByTagSlug(c.env.DB, slug, 24),
+    getArticlesByTagSlug(c.env.DB, slug, 24, lang),
   ]);
   return c.html(
     renderLayout({
       title: `Topic: ${slug.replace(/-/g, ' ')} — ${BRAND.name}`,
       description: `Verified news and explainers tagged ${slug.replace(/-/g, ' ')} on ${BRAND.name}.`,
       canonicalPath: `/topic/${slug}`,
+      language: lang,
       noindex: articles.length === 0,
       categories,
-      bodyHtml: renderListingPageBody({ title: `Topic: #${slug.replace(/-/g, ' ')}`, articles }),
+      bodyHtml: renderListingPageBody({ title: `Topic: #${slug.replace(/-/g, ' ')}`, articles, lang }),
     })
   );
 });

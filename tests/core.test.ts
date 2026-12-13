@@ -3,8 +3,11 @@ import { validateOutboundUrl, sanitizeHtml, hashPassword, verifyPassword, hasPer
 import { evaluateEditorialGate, calculateTrendingScore, canTransition } from '@t4g/editorial';
 import { CompositeAIProvider, validateStructuredNewsOutput } from '@t4g/ai';
 import type { AIProvider } from '@t4g/ai';
-import { normalizeCanonicalUrl, parseFeedPayload, titleTokenSimilarity } from '@t4g/news-ingestion';
+import { normalizeCanonicalUrl, parseFeedPayload, titleTokenSimilarity, isNonNewsEvergreenUrl } from '@t4g/news-ingestion';
+import { selectDiverseQueueItems } from '@t4g/automation';
 import { buildGoogleNewsSitemapXml, buildRobotsTxt, buildRssFeedXml } from '@t4g/seo';
+import { formatArticleTypeLabel } from '@t4g/shared';
+import { renderAdminDashboardBody, renderLayout, renderLiveWireBody, renderMacroPulseBar, renderSavedAndPreferencesBody } from '@t4g/ui';
 
 describe('Security & SSRF Guard', () => {
   it('blocks localhost, private IPs, and cloud metadata endpoints', () => {
@@ -157,5 +160,77 @@ describe('Multi-Provider AI Failover (Gemini -> Groq)', () => {
     const res = await composite.generateJson<{ ok: boolean }>({ systemPrompt: 's', userPrompt: 'u' });
     expect(res.data.ok).toBe(true);
     expect(res.meta.provider).toBe('groq');
+  });
+});
+
+describe('30-Min Automation Diversity, Image Extraction & Mobile UI QA', () => {
+  it('extracts images from enclosure (any attribute order) and description img tags', async () => {
+    const rss = `<rss><channel>
+      <item>
+        <title>India Space Update</title>
+        <link>https://www.isro.gov.in/news-1</link>
+        <enclosure url="https://cdn.example.com/photo1.jpg" type="image/jpeg" />
+        <description>Launch details</description>
+      </item>
+      <item>
+        <title>India Tech Update</title>
+        <link>https://www.example.in/news-2</link>
+        <description><![CDATA[<p><img src="https://cdn.example.com/photo2.png" alt="pic">Tech report</p>]]></description>
+      </item>
+    </channel></rss>`;
+    const items = await parseFeedPayload(rss, 'rss');
+    expect(items[0]?.imageUrl).toBe('https://cdn.example.com/photo1.jpg');
+    expect(items[1]?.imageUrl).toBe('https://cdn.example.com/photo2.png');
+  });
+
+  it('filters evergreen NASA learning-resources URLs and selects diverse round-robin queue items', () => {
+    expect(isNonNewsEvergreenUrl('https://www.nasa.gov/learning-resources/beginners-guide-to-aerodynamics/')).toBe(true);
+    expect(isNonNewsEvergreenUrl('https://www.nasa.gov/news-release/artemis-update/')).toBe(false);
+
+    const queue = [
+      { id: '1', source_id: 'nasa' },
+      { id: '2', source_id: 'nasa' },
+      { id: '3', source_id: 'nasa' },
+      { id: '4', source_id: 'pib' },
+      { id: '5', source_id: 'rbi' },
+      { id: '6', source_id: 'google-ai' },
+    ];
+    const picked = selectDiverseQueueItems(queue, 4);
+    expect(picked.map((x) => x.source_id)).toEqual(['nasa', 'pib', 'rbi', 'google-ai']);
+  });
+
+  it('renders accessible dark-mode macro bar, mobile drawer, bottom nav, and auth-gated admin', () => {
+    const macroHtml = renderMacroPulseBar([
+      {
+        indicator_key: 'india_gdp_growth',
+        country_code: 'IND',
+        label_en: 'India GDP Growth',
+        label_hi: 'भारत GDP',
+        value_text: '7.6%',
+        data_year: '2025',
+        source_name: 'World Bank',
+        source_url: 'https://data.worldbank.org',
+        updated_at: '2026-12-13',
+      },
+    ]);
+    expect(macroHtml).toContain('class="macro-value"');
+    expect(macroHtml).not.toContain('color:var(--navy)');
+
+    const layout = renderLayout({
+      title: 'Test',
+      description: 'Test',
+      canonicalPath: '/hi',
+      language: 'hi',
+      categories: [],
+      bodyHtml: renderLiveWireBody({ articles: [], categories: [], lang: 'hi' }) + renderSavedAndPreferencesBody({ categories: [], lang: 'hi' }),
+    });
+    expect(layout).toContain('id="mobile-drawer"');
+    expect(layout).toContain('class="mobile-bottom-nav"');
+    expect(layout).toContain('थीम');
+
+    const admin = renderAdminDashboardBody(false);
+    expect(admin).toContain('/api/auth/me');
+    expect(admin).toContain('id="admin-toolbar" style="display:none;');
+    expect(formatArticleTypeLabel('fact_check', 'en')).toBe('Fact Check');
   });
 });

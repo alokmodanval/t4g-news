@@ -44,10 +44,15 @@ function decodeEntities(str: string): string {
     .trim();
 }
 
-function extractTag(xml: string, tag: string): string {
+function extractRawTag(xml: string, tag: string): string {
   const rx = new RegExp(String.raw`<${tag}(?:\s[^>]*)?>([\s\S]*?)<\/${tag}>`, 'i');
   const m = xml.match(rx);
-  return m?.[1] ? decodeEntities(m[1]) : '';
+  return m?.[1] ? m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1') : '';
+}
+
+function extractTag(xml: string, tag: string): string {
+  const raw = extractRawTag(xml, tag);
+  return raw ? decodeEntities(raw) : '';
 }
 
 function extractLink(xml: string): string {
@@ -57,10 +62,39 @@ function extractLink(xml: string): string {
 }
 
 function extractImage(xml: string): string | null {
-  const media = xml.match(/<media:(?:content|thumbnail)[^>]+url=["']([^"']+)["']/i);
-  if (media?.[1]) return media[1];
-  const enc = xml.match(/<enclosure[^>]+type=["']image\/[^"']+["'][^>]+url=["']([^"']+)["']/i);
-  if (enc?.[1]) return enc[1];
+  const candidates: string[] = [];
+
+  const mediaMatch = xml.match(/<media:(?:content|thumbnail)\b[^>]*\burl=["']([^"']+)["'][^>]*>/i);
+  if (mediaMatch?.[1]) candidates.push(mediaMatch[1]);
+
+  const enclosureTags = xml.match(/<enclosure\b[^>]*>/gi) ?? [];
+  for (const tag of enclosureTags) {
+    if (/type=["']image\//i.test(tag)) {
+      const urlMatch = tag.match(/\burl=["']([^"']+)["']/i);
+      if (urlMatch?.[1]) candidates.push(urlMatch[1]);
+    }
+  }
+
+  const itunesMatch = xml.match(/<itunes:image\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i);
+  if (itunesMatch?.[1]) candidates.push(itunesMatch[1]);
+
+  const rawBody =
+    extractRawTag(xml, 'content:encoded') ||
+    extractRawTag(xml, 'description') ||
+    extractRawTag(xml, 'summary') ||
+    extractRawTag(xml, 'content');
+  if (rawBody) {
+    const imgMatch = rawBody.match(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/i);
+    if (imgMatch?.[1]) candidates.push(imgMatch[1]);
+  }
+
+  for (const raw of candidates) {
+    const decoded = raw.replace(/&amp;/g, '&').trim();
+    const check = validateOutboundUrl(decoded);
+    if (check.valid && check.normalized) {
+      return check.normalized;
+    }
+  }
   return null;
 }
 
@@ -172,6 +206,22 @@ export async function fetchPermittedSource(source: NewsSourceRecord): Promise<Fe
     };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export function isNonNewsEvergreenUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const p = u.pathname.toLowerCase();
+    return (
+      p.includes('/learning-resources/') ||
+      p.includes('/beginners-guide-to-') ||
+      p.includes('/aerodynamics-index/') ||
+      p.includes('/k-12/') ||
+      p.includes('/stem-engagement/')
+    );
+  } catch {
+    return false;
   }
 }
 

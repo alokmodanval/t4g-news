@@ -13,5 +13,10 @@
       "sizes": "any",
       "type": "image/svg+xml"
     }
+  ],
+  "shortcuts": [
+    { "name": "Live Wire", "url": "/live" },
+    { "name": "Latest News", "url": "/latest" },
+    { "name": "Saved Stories", "url": "/saved" }
   ]
 }
