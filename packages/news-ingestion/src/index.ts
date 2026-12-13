@@ -10,6 +10,7 @@ export interface NormalizedFeedItem {
   imageUrl: string | null;
   publishedAt: string;
   contentHash: string;
+  publisherName?: string | null;
 }
 
 export interface FetchFeedResult {
@@ -152,6 +153,7 @@ export async function parseFeedPayload(
       : parsedDate.toISOString();
 
     const guid = extractTag(block, 'guid') || extractTag(block, 'id') || canonicalUrl;
+    const publisherName = extractTag(block, 'source') || null;
     const contentHash = await sha256Hex(`${canonicalUrl}|${title.toLowerCase()}`);
 
     results.push({
@@ -163,9 +165,90 @@ export async function parseFeedPayload(
       imageUrl: extractImage(block),
       publishedAt,
       contentHash,
+      publisherName,
     });
   }
   return results;
+}
+
+export interface LiveWireFeedItem {
+  title: string;
+  summary: string;
+  url: string;
+  publishedAt: string;
+  sourceName: string;
+  imageUrl: string | null;
+}
+
+/**
+ * Fetches and KV-caches (20 min) a live Google News RSS wire for any Indian city,
+ * state, category, or Parliament query so regional/niche pages never appear empty.
+ */
+export async function fetchLiveGoogleNewsWire(
+  query: string,
+  lang: 'en' | 'hi' = 'en',
+  limit = 8,
+  kv?: KVNamespace
+): Promise<LiveWireFeedItem[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+  const cacheKey = `livewire:${lang}:${await sha256Hex(cleanQuery)}`;
+  if (kv) {
+    try {
+      const cached = await kv.get(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached) as LiveWireFeedItem[];
+        if (Array.isArray(parsed)) return parsed.slice(0, limit);
+      }
+    } catch {
+      // Cache miss or corrupt JSON
+    }
+  }
+
+  const hlParams = lang === 'hi' ? 'hl=hi&gl=IN&ceid=IN:hi' : 'hl=en-IN&gl=IN&ceid=IN:en';
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&${hlParams}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const res = await fetch(rssUrl, {
+      headers: {
+        'User-Agent': 'T4GNewsBot/1.0 (+https://t4gnews.tools4genz.com/editorial-policy)',
+        Accept: 'application/rss+xml, application/xml, text/xml;q=0.9',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items = await parseFeedPayload(xml, 'rss');
+    const mapped: LiveWireFeedItem[] = items.slice(0, Math.max(limit, 10)).map((it) => {
+      // Google News titles often end with " - Publisher Name"; clean & extract source
+      let cleanTitle = it.title;
+      let pub = it.publisherName || 'Verified News Wire';
+      const dashIdx = it.title.lastIndexOf(' - ');
+      if (dashIdx > 15) {
+        cleanTitle = it.title.slice(0, dashIdx).trim();
+        if (!it.publisherName) pub = it.title.slice(dashIdx + 3).trim();
+      }
+      return {
+        title: cleanTitle,
+        summary: it.summary && it.summary !== it.title ? it.summary : `${pub} update on ${cleanTitle}`,
+        url: it.canonicalUrl,
+        publishedAt: it.publishedAt,
+        sourceName: pub,
+        imageUrl: it.imageUrl,
+      };
+    });
+
+    if (kv && mapped.length > 0) {
+      await kv.put(cacheKey, JSON.stringify(mapped), { expirationTtl: 1200 }).catch(() => {});
+    }
+    return mapped.slice(0, limit);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function fetchPermittedSource(source: NewsSourceRecord): Promise<FetchFeedResult> {

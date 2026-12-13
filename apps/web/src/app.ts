@@ -4,11 +4,14 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
   getActiveCategories,
   getActiveNewsSources,
+  getAllStatesWithCities,
   getArticlesByAuthorId,
   getArticlesBySlugs,
   getArticlesByTagSlug,
   getArticleTranslationSlug,
   getAuthorBySlug,
+  getCitiesByStateId,
+  getGeoArticles,
   getMacroIndicators,
   getArticleBySlug,
   getArticleSources,
@@ -16,12 +19,16 @@ import {
   getEbooks,
   getNovelChapters,
   getNovels,
+  getParliamentArticles,
+  getParliamentBills,
   getPublishedArticles,
   getRetentionStats,
+  getStateBySlug,
   logAuditAction,
   pruneOldNewsData,
   searchArticlesFTS,
 } from '@t4g/database';
+import { fetchLiveGoogleNewsWire } from '@t4g/news-ingestion';
 import {
   checkRateLimit,
   hasPermission,
@@ -60,8 +67,11 @@ import {
   renderLiveWireBody,
   renderMacroPulseBar,
   renderNovelChapterBody,
+  renderParliamentPageBody,
   renderSavedAndPreferencesBody,
   renderSourcesRegistryBody,
+  renderStateOrCityPageBody,
+  renderStatesDirectoryBody,
 } from '@t4g/ui';
 import { runHalfHourlyNewsPipeline } from '@t4g/automation';
 
@@ -174,7 +184,8 @@ app.get('/sitemap-categories.xml', async (c) => {
 app.get('/sitemap-pages.xml', (c) => {
   const siteUrl = c.env.SITE_URL || BRAND.siteUrl;
   const staticPaths = [
-    '/', '/hi', '/live', '/hi/live', '/latest', '/hi/latest', '/trending', '/hi/trending',
+    '/', '/hi', '/live', '/hi/live', '/states', '/hi/states', '/parliament', '/hi/parliament',
+    '/latest', '/hi/latest', '/trending', '/hi/trending',
     '/briefing', '/explainers', '/fact-checks',
     '/ebooks', '/novels', '/sources', '/about', '/contact', '/editorial-policy', '/corrections-policy',
     '/fact-checking-policy', '/ai-disclosure', '/privacy-policy', '/terms', '/grievance',
@@ -397,6 +408,36 @@ async function renderArticleRoute(c: any, lang: SupportedLanguage) {
 app.get('/news/:slug', (c) => renderArticleRoute(c, 'en'));
 app.get('/hi/news/:slug', (c) => renderArticleRoute(c, 'hi'));
 
+const CATEGORY_WIRE_QUERIES: Record<string, string> = {
+  india: 'India national news when:2d',
+  world: 'World international news when:2d',
+  'india-progress': 'India infrastructure ISRO digital public goods clean energy when:4d',
+  technology: 'Technology software cybersecurity India when:3d',
+  geopolitics: 'Geopolitics diplomacy global affairs when:3d',
+  'artificial-intelligence': 'Artificial intelligence AI models research when:3d',
+  business: 'India business corporate Sensex Nifty when:2d',
+  finance: 'India finance RBI banking fintech when:3d',
+  economy: 'India economy GDP RBI UPI inflation when:3d',
+  startups: 'India startups funding founders when:3d',
+  politics: 'India politics Parliament Cabinet policy when:2d',
+  education: 'India education NEP university IIT when:3d',
+  'career-and-jobs': 'India jobs UPSC SSC hiring career when:3d',
+  'student-news': 'India CBSE NEET JEE exam results scholarship when:3d',
+  'government-schemes': 'India government scheme yojana PIB when:4d',
+  science: 'Science research discovery space physics when:3d',
+  space: 'ISRO NASA space mission rocket satellite when:4d',
+  environment: 'India climate solar clean energy environment when:4d',
+  health: 'India health medical WHO wellness when:3d',
+  sports: 'India cricket sports tournament when:2d',
+  entertainment: 'India cinema Bollywood OTT entertainment when:2d',
+  gaming: 'Gaming esports PS5 GTA PC games India when:4d',
+  lifestyle: 'India lifestyle travel culture wellness when:4d',
+  automobile: 'India EV car bike automobile launch when:3d',
+  'social-media': 'Social media Instagram YouTube creator economy India when:3d',
+  'internet-trends': 'Viral internet digital trends India when:3d',
+  gujarat: 'Gujarat Ahmedabad Surat Vadodara Rajkot news when:3d',
+};
+
 async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
   const slug = c.req.param('slug');
   const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
@@ -412,6 +453,10 @@ async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
   });
   const hasNext = rows.length > pageSize;
   const articles = rows.slice(0, pageSize);
+  const liveItems =
+    page === 1 && articles.length < 3
+      ? await fetchLiveGoogleNewsWire(CATEGORY_WIRE_QUERIES[slug] || `${cat.name_en} news India when:4d`, lang, 6, c.env.CACHE)
+      : [];
   const prefix = lang === 'hi' ? '/hi' : '';
   const catName = lang === 'hi' ? cat.name_hi : cat.name_en;
   const catDesc = lang === 'hi' ? cat.description_hi : cat.description_en;
@@ -425,12 +470,13 @@ async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
       alternateHiPath: `/hi/category/${slug}`,
       switchLangUrl: lang === 'hi' ? `/category/${slug}` : `/hi/category/${slug}`,
       language: lang,
-      noindex: articles.length === 0,
+      noindex: articles.length === 0 && liveItems.length === 0,
       categories,
       bodyHtml: renderListingPageBody({
         title: catName,
         description: catDesc,
         articles,
+        liveItems,
         lang,
         page,
         hasNext,
@@ -442,6 +488,182 @@ async function renderCategoryRoute(c: any, lang: SupportedLanguage) {
 
 app.get('/category/:slug', (c) => renderCategoryRoute(c, 'en'));
 app.get('/hi/category/:slug', (c) => renderCategoryRoute(c, 'hi'));
+
+// ============================================================================
+// India States & Cities + Parliament (Lok Sabha / Rajya Sabha / Bills)
+// ============================================================================
+async function renderStatesHubRoute(c: any, lang: SupportedLanguage) {
+  const [categories, states] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getAllStatesWithCities(c.env.DB, lang),
+  ]);
+  const prefix = lang === 'hi' ? '/hi' : '';
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `भारत के राज्य और शहर समाचार — ${BRAND.name}` : `India States & Cities News — ${BRAND.name}`,
+      description: 'Explore regional and local city news across all 28 Indian States and 8 Union Territories.',
+      canonicalPath: `${prefix}/states`,
+      alternateEnPath: '/states',
+      alternateHiPath: '/hi/states',
+      switchLangUrl: lang === 'hi' ? '/states' : '/hi/states',
+      language: lang,
+      categories,
+      bodyHtml: renderStatesDirectoryBody({ states, lang }),
+    })
+  );
+}
+
+app.get('/states', (c) => renderStatesHubRoute(c, 'en'));
+app.get('/hi/states', (c) => renderStatesHubRoute(c, 'hi'));
+
+async function renderStateRoute(c: any, lang: SupportedLanguage) {
+  const stateSlug = c.req.param('stateSlug');
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const pageSize = 18;
+  const [categories, state] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getStateBySlug(c.env.DB, stateSlug),
+  ]);
+  if (!state) return c.notFound();
+  const [cities, rows] = await Promise.all([
+    getCitiesByStateId(c.env.DB, state.id),
+    getGeoArticles(c.env.DB, { stateSlug: state.slug, language: lang, limit: pageSize + 1, offset: (page - 1) * pageSize }),
+  ]);
+  const hasNext = rows.length > pageSize;
+  const articles = rows.slice(0, pageSize);
+  const cleanState = state.name_en.replace(/\s*\([^)]*\)/g, '').trim();
+  const liveItems =
+    page === 1 && articles.length < 4
+      ? await fetchLiveGoogleNewsWire(`"${cleanState}" OR "${state.capital_en}" news when:4d`, lang, 8, c.env.CACHE)
+      : [];
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const stName = lang === 'hi' ? state.name_hi : state.name_en;
+
+  return c.html(
+    renderLayout({
+      title: `${stName} ${lang === 'hi' ? 'समाचार' : 'News'} — ${BRAND.name}`,
+      description: `Latest state and city news updates from ${state.name_en} on ${BRAND.name}.`,
+      canonicalPath: `${prefix}/state/${state.slug}`,
+      alternateEnPath: `/state/${state.slug}`,
+      alternateHiPath: `/hi/state/${state.slug}`,
+      switchLangUrl: lang === 'hi' ? `/state/${state.slug}` : `/hi/state/${state.slug}`,
+      language: lang,
+      categories,
+      bodyHtml: renderStateOrCityPageBody({
+        state,
+        cities,
+        articles,
+        liveItems,
+        lang,
+        page,
+        hasNext,
+        basePath: `${prefix}/state/${state.slug}`,
+      }),
+    })
+  );
+}
+
+app.get('/state/:stateSlug', (c) => renderStateRoute(c, 'en'));
+app.get('/hi/state/:stateSlug', (c) => renderStateRoute(c, 'hi'));
+
+async function renderCityRoute(c: any, lang: SupportedLanguage) {
+  const stateSlug = c.req.param('stateSlug');
+  const citySlug = c.req.param('citySlug');
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
+  const pageSize = 18;
+  const [categories, state] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getStateBySlug(c.env.DB, stateSlug),
+  ]);
+  if (!state) return c.notFound();
+  const cities = await getCitiesByStateId(c.env.DB, state.id);
+  const activeCity = cities.find((ct) => ct.slug === citySlug);
+  if (!activeCity) return c.notFound();
+
+  const rows = await getGeoArticles(c.env.DB, {
+    stateSlug: state.slug,
+    citySlug: activeCity.slug,
+    language: lang,
+    limit: pageSize + 1,
+    offset: (page - 1) * pageSize,
+  });
+  const hasNext = rows.length > pageSize;
+  const articles = rows.slice(0, pageSize);
+  const cleanState = state.name_en.replace(/\s*\([^)]*\)/g, '').trim();
+  const cleanCity = activeCity.name_en.replace(/\s*\([^)]*\)/g, '').trim();
+  const liveItems =
+    page === 1 && articles.length < 4
+      ? await fetchLiveGoogleNewsWire(`"${cleanCity}" "${cleanState}" news when:7d`, lang, 8, c.env.CACHE)
+      : [];
+
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const cityTitle = lang === 'hi' ? activeCity.name_hi : activeCity.name_en;
+  const stTitle = lang === 'hi' ? state.name_hi : state.name_en;
+
+  return c.html(
+    renderLayout({
+      title: `${cityTitle}, ${stTitle} ${lang === 'hi' ? 'समाचार' : 'News'} — ${BRAND.name}`,
+      description: `Latest local news and developments from ${activeCity.name_en}, ${state.name_en} on ${BRAND.name}.`,
+      canonicalPath: `${prefix}/state/${state.slug}/${activeCity.slug}`,
+      alternateEnPath: `/state/${state.slug}/${activeCity.slug}`,
+      alternateHiPath: `/hi/state/${state.slug}/${activeCity.slug}`,
+      switchLangUrl: lang === 'hi' ? `/state/${state.slug}/${activeCity.slug}` : `/hi/state/${state.slug}/${activeCity.slug}`,
+      language: lang,
+      categories,
+      bodyHtml: renderStateOrCityPageBody({
+        state,
+        cities,
+        activeCity,
+        articles,
+        liveItems,
+        lang,
+        page,
+        hasNext,
+        basePath: `${prefix}/state/${state.slug}/${activeCity.slug}`,
+      }),
+    })
+  );
+}
+
+app.get('/state/:stateSlug/:citySlug', (c) => renderCityRoute(c, 'en'));
+app.get('/hi/state/:stateSlug/:citySlug', (c) => renderCityRoute(c, 'hi'));
+
+async function renderParliamentRoute(c: any, lang: SupportedLanguage) {
+  const activeHouse = c.req.query('house') || undefined;
+  const [categories, articles, bills] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getParliamentArticles(c.env.DB, { language: lang, house: activeHouse, limit: 18 }),
+    getParliamentBills(c.env.DB, 20),
+  ]);
+  const wireQuery =
+    activeHouse === 'lok_sabha'
+      ? '"Lok Sabha" proceedings OR bill India when:5d'
+      : activeHouse === 'rajya_sabha'
+      ? '"Rajya Sabha" proceedings OR bill India when:5d'
+      : activeHouse === 'bill'
+      ? '"Parliament bill" OR "Lok Sabha passed" OR "Rajya Sabha passed" OR site:prsindia.org when:7d'
+      : '"Lok Sabha" OR "Rajya Sabha" OR "Parliament bill" India when:5d';
+
+  const liveItems = articles.length < 6 ? await fetchLiveGoogleNewsWire(wireQuery, lang, 9, c.env.CACHE) : [];
+  const prefix = lang === 'hi' ? '/hi' : '';
+
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `संसद ट्रैकर — लोकसभा, राज्यसभा और विधेयक | ${BRAND.name}` : `Parliament Tracker — Lok Sabha, Rajya Sabha & Bills | ${BRAND.name}`,
+      description: 'Track Lok Sabha, Rajya Sabha proceedings, Bills (Vidheyak), and new Indian legislation.',
+      canonicalPath: `${prefix}/parliament`,
+      alternateEnPath: '/parliament',
+      alternateHiPath: '/hi/parliament',
+      switchLangUrl: lang === 'hi' ? '/parliament' : '/hi/parliament',
+      language: lang,
+      categories,
+      bodyHtml: renderParliamentPageBody({ articles, bills, liveItems, activeHouse, lang }),
+    })
+  );
+}
+
+app.get('/parliament', (c) => renderParliamentRoute(c, 'en'));
+app.get('/hi/parliament', (c) => renderParliamentRoute(c, 'hi'));
 
 const sectionRoutes: Array<{ path: string; titleEn: string; titleHi: string; opts: Parameters<typeof getPublishedArticles>[1] }> = [
   { path: '/latest', titleEn: 'Latest News', titleHi: 'ताज़ा खबरें', opts: { orderBy: 'latest' } },
@@ -756,6 +978,22 @@ app.get('/api/articles/by-slugs', async (c) => {
   const slugs = raw.split(',').map((s) => s.trim()).filter(Boolean);
   const articles = await getArticlesBySlugs(c.env.DB, slugs);
   return c.json({ articles });
+});
+
+app.get('/api/states', async (c) => {
+  const lang = (c.req.query('lang') === 'hi' ? 'hi' : 'en') as SupportedLanguage;
+  const states = await getAllStatesWithCities(c.env.DB, lang);
+  return c.json({ states });
+});
+
+app.get('/api/parliament', async (c) => {
+  const lang = (c.req.query('lang') === 'hi' ? 'hi' : 'en') as SupportedLanguage;
+  const house = c.req.query('house') || undefined;
+  const [articles, bills] = await Promise.all([
+    getParliamentArticles(c.env.DB, { language: lang, house, limit: 20 }),
+    getParliamentBills(c.env.DB, 20),
+  ]);
+  return c.json({ articles, bills });
 });
 
 app.get('/api/auth/me', (c) => {

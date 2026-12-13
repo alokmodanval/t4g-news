@@ -1,11 +1,14 @@
 import type {
   ArticleRecord,
   CategoryRecord,
+  CityRecord,
   EbookRecord,
   NewsSourceRecord,
   NovelChapterRecord,
   NovelRecord,
   MacroIndicatorRecord,
+  ParliamentBillRecord,
+  StateRecord,
   SupportedLanguage,
 } from '@t4g/shared';
 
@@ -443,6 +446,223 @@ export async function pruneOldNewsData(db: D1Database, retentionDays = 7): Promi
     sessionsDeleted: sesDel.meta?.changes ?? 0,
     tagsDeleted: tagDel.meta?.changes ?? 0,
   };
+}
+
+export async function getAllStates(db: D1Database, lang: SupportedLanguage = 'en'): Promise<StateRecord[]> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT s.*,
+                (SELECT COUNT(*) FROM articles a
+                 WHERE a.state_slug = s.slug AND a.language = ?
+                   AND a.workflow_status IN ('published', 'updated', 'corrected')) AS article_count
+         FROM states s
+         WHERE s.is_active = 1
+         ORDER BY s.display_order ASC, s.name_en ASC`
+      )
+      .bind(lang)
+      .all<StateRecord>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getStateBySlug(db: D1Database, slug: string): Promise<StateRecord | null> {
+  try {
+    const row = await db
+      .prepare('SELECT * FROM states WHERE slug = ? AND is_active = 1 LIMIT 1')
+      .bind(slug)
+      .first<StateRecord>();
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCitiesByStateId(db: D1Database, stateId: number): Promise<CityRecord[]> {
+  try {
+    const { results } = await db
+      .prepare('SELECT * FROM cities WHERE state_id = ? AND is_active = 1 ORDER BY is_capital DESC, name_en ASC')
+      .bind(stateId)
+      .all<CityRecord>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getAllStatesWithCities(
+  db: D1Database,
+  lang: SupportedLanguage = 'en'
+): Promise<Array<StateRecord & { cities: CityRecord[] }>> {
+  const states = await getAllStates(db, lang);
+  if (states.length === 0) return [];
+  try {
+    const { results: allCities } = await db
+      .prepare('SELECT * FROM cities WHERE is_active = 1 ORDER BY is_capital DESC, name_en ASC')
+      .all<CityRecord>();
+    const map = new Map<number, CityRecord[]>();
+    for (const c of allCities ?? []) {
+      const list = map.get(c.state_id);
+      if (list) list.push(c);
+      else map.set(c.state_id, [c]);
+    }
+    return states.map((s) => ({ ...s, cities: map.get(s.id) ?? [] }));
+  } catch {
+    return states.map((s) => ({ ...s, cities: [] }));
+  }
+}
+
+export async function getGeoArticles(
+  db: D1Database,
+  options: {
+    stateSlug?: string;
+    citySlug?: string;
+    language?: SupportedLanguage;
+    limit?: number;
+    offset?: number;
+  }
+): Promise<ArticleRecord[]> {
+  const where: string[] = ["a.workflow_status IN ('published', 'updated', 'corrected')"];
+  const binds: unknown[] = [];
+  if (options.language) {
+    where.push('a.language = ?');
+    binds.push(options.language);
+  }
+  if (options.stateSlug) {
+    where.push('a.state_slug = ?');
+    binds.push(options.stateSlug);
+  }
+  if (options.citySlug) {
+    where.push('a.city_slug = ?');
+    binds.push(options.citySlug);
+  }
+  const limit = Math.min(50, Math.max(1, options.limit ?? 18));
+  const offset = Math.max(0, options.offset ?? 0);
+  binds.push(limit, offset);
+
+  const { results } = await db
+    .prepare(
+      `SELECT a.*, c.slug AS category_slug, c.name_en AS category_name_en, c.name_hi AS category_name_hi,
+              au.name AS author_name, au.slug AS author_slug, au.role_title AS author_role
+       FROM articles a
+       JOIN categories c ON c.id = a.category_id
+       JOIN authors au ON au.id = a.author_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY a.published_at DESC, a.created_at DESC
+       LIMIT ? OFFSET ?`
+    )
+    .bind(...binds)
+    .all<ArticleRecord>();
+  return results ?? [];
+}
+
+export async function getParliamentArticles(
+  db: D1Database,
+  options: { language?: SupportedLanguage; house?: string; limit?: number; offset?: number } = {}
+): Promise<ArticleRecord[]> {
+  const where: string[] = [
+    "a.workflow_status IN ('published', 'updated', 'corrected')",
+    "(a.parliament_house IS NOT NULL AND a.parliament_house != '')",
+  ];
+  const binds: unknown[] = [];
+  if (options.language) {
+    where.push('a.language = ?');
+    binds.push(options.language);
+  }
+  if (options.house) {
+    if (options.house === 'lok_sabha' || options.house === 'rajya_sabha') {
+      where.push("(a.parliament_house = ? OR a.parliament_house = 'both')");
+      binds.push(options.house);
+    } else {
+      where.push('a.parliament_house = ?');
+      binds.push(options.house);
+    }
+  }
+  const limit = Math.min(50, Math.max(1, options.limit ?? 20));
+  const offset = Math.max(0, options.offset ?? 0);
+  binds.push(limit, offset);
+
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT a.*, c.slug AS category_slug, c.name_en AS category_name_en, c.name_hi AS category_name_hi,
+                au.name AS author_name, au.slug AS author_slug
+         FROM articles a
+         JOIN categories c ON c.id = a.category_id
+         JOIN authors au ON au.id = a.author_id
+         WHERE ${where.join(' AND ')}
+         ORDER BY a.published_at DESC, a.created_at DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(...binds)
+      .all<ArticleRecord>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getParliamentBills(db: D1Database, limit = 25): Promise<ParliamentBillRecord[]> {
+  try {
+    const { results } = await db
+      .prepare('SELECT * FROM parliament_bills ORDER BY updated_at DESC, created_at DESC LIMIT ?')
+      .bind(limit)
+      .all<ParliamentBillRecord>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertParliamentBill(
+  db: D1Database,
+  bill: {
+    id: string;
+    slug: string;
+    titleEn: string;
+    titleHi?: string;
+    house: string;
+    billStage: string;
+    ministry?: string;
+    summaryEn: string;
+    summaryHi?: string;
+    sourceName: string;
+    sourceUrl: string;
+  }
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO parliament_bills (
+           id, slug, title_en, title_hi, house, bill_stage, ministry, summary_en, summary_hi, source_name, source_url, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(slug) DO UPDATE SET
+           bill_stage = excluded.bill_stage,
+           house = excluded.house,
+           summary_en = excluded.summary_en,
+           summary_hi = CASE WHEN excluded.summary_hi != '' THEN excluded.summary_hi ELSE parliament_bills.summary_hi END,
+           source_url = excluded.source_url,
+           updated_at = datetime('now')`
+      )
+      .bind(
+        bill.id,
+        bill.slug,
+        bill.titleEn.slice(0, 220),
+        (bill.titleHi || '').slice(0, 240),
+        bill.house.slice(0, 40),
+        bill.billStage.slice(0, 60),
+        (bill.ministry || '').slice(0, 120),
+        bill.summaryEn.slice(0, 600),
+        (bill.summaryHi || '').slice(0, 600),
+        bill.sourceName.slice(0, 120),
+        bill.sourceUrl
+      )
+      .run();
+  } catch {
+    // Non-fatal if migration hasn't run yet in unit tests
+  }
 }
 
 export async function getAuthorBySlug(db: D1Database, slug: string) {

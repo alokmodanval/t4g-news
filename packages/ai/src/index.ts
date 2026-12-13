@@ -1,6 +1,14 @@
 import { slugify } from '@t4g/shared';
 import { sanitizeHtml } from '@t4g/security';
 
+export interface ParliamentBillExtract {
+  title: string;
+  house: string;
+  stage: string;
+  ministry?: string;
+  summary: string;
+}
+
 export interface StructuredNewsOutput {
   headline: string;
   subheading: string;
@@ -19,6 +27,10 @@ export interface StructuredNewsOutput {
   seoTitle: string;
   metaDescription: string;
   reviewReasons: string[];
+  stateSlug?: string;
+  citySlug?: string;
+  parliamentHouse?: 'lok_sabha' | 'rajya_sabha' | 'both' | 'bill' | '';
+  billInfo?: ParliamentBillExtract | null;
 }
 
 export interface TranslationOutput {
@@ -160,7 +172,11 @@ export class GeminiProvider implements AIProvider {
   }
 }
 
-export function validateStructuredNewsOutput(raw: unknown, allowedCategories: string[]): StructuredNewsOutput {
+export function validateStructuredNewsOutput(
+  raw: unknown,
+  allowedCategories: string[],
+  preferredCategorySlug?: string | null
+): StructuredNewsOutput {
   if (!raw || typeof raw !== 'object') {
     throw new Error('AI output is not an object');
   }
@@ -179,8 +195,11 @@ export function validateStructuredNewsOutput(raw: unknown, allowedCategories: st
     throw new Error('Invalid bodyHtml length in AI output');
   }
 
-  const rawCat = String(obj.categorySlug ?? 'india').trim().toLowerCase();
-  const categorySlug = allowedCategories.includes(rawCat) ? rawCat : allowedCategories[0] || 'india';
+  const rawCat = String(obj.categorySlug ?? preferredCategorySlug ?? 'india').trim().toLowerCase();
+  const fallbackCat = preferredCategorySlug && allowedCategories.includes(preferredCategorySlug)
+    ? preferredCategorySlug
+    : allowedCategories[0] || 'india';
+  const categorySlug = allowedCategories.includes(rawCat) ? rawCat : fallbackCat;
 
   const allowedTypes = new Set(['news', 'explainer', 'briefing', 'fact_check', 'opinion', 'analysis']);
   const rawType = String(obj.articleType ?? 'news');
@@ -213,6 +232,26 @@ export function validateStructuredNewsOutput(raw: unknown, allowedCategories: st
     ? obj.reviewReasons.map((s) => String(s).trim()).filter(Boolean)
     : [];
 
+  const allowedHouses = new Set(['lok_sabha', 'rajya_sabha', 'both', 'bill', '']);
+  const rawHouse = String(obj.parliamentHouse ?? '').trim().toLowerCase();
+  const parliamentHouse = (allowedHouses.has(rawHouse) ? rawHouse : '') as StructuredNewsOutput['parliamentHouse'];
+
+  let billInfo: ParliamentBillExtract | null = null;
+  if (obj.billInfo && typeof obj.billInfo === 'object') {
+    const b = obj.billInfo as Record<string, unknown>;
+    const bTitle = String(b.title ?? '').trim();
+    const bSummary = String(b.summary ?? '').trim();
+    if (bTitle.length >= 6 && bSummary.length >= 15) {
+      billInfo = {
+        title: bTitle.slice(0, 200),
+        house: String(b.house ?? 'Lok Sabha').trim().slice(0, 40),
+        stage: String(b.stage ?? 'Under Discussion').trim().slice(0, 60),
+        ministry: String(b.ministry ?? '').trim().slice(0, 120),
+        summary: bSummary.slice(0, 500),
+      };
+    }
+  }
+
   return {
     headline,
     subheading: String(obj.subheading ?? '').trim().slice(0, 240),
@@ -231,6 +270,10 @@ export function validateStructuredNewsOutput(raw: unknown, allowedCategories: st
     seoTitle: String(obj.seoTitle || `${headline} | T4G News`).slice(0, 70),
     metaDescription: String(obj.metaDescription || summary).slice(0, 160),
     reviewReasons,
+    stateSlug: obj.stateSlug ? slugify(String(obj.stateSlug)) : undefined,
+    citySlug: obj.citySlug ? slugify(String(obj.citySlug)) : undefined,
+    parliamentHouse,
+    billInfo,
   };
 }
 
@@ -243,6 +286,7 @@ export async function processNewsWithGemini(
     snippet: string;
     publishedAt: string;
     allowedCategories: string[];
+    preferredCategorySlug?: string | null;
   }
 ): Promise<{ article: StructuredNewsOutput; meta: AICallMetadata }> {
   const systemPrompt = [
@@ -253,19 +297,25 @@ export async function processNewsWithGemini(
     '1. Write an original, clear, factual summary and explainer in neutral journalistic English. Do NOT copy copyrighted sentences verbatim.',
     '2. Never invent quotes, statistics, eyewitnesses, dates, or names not present in the source data.',
     '3. If the story involves political allegations, crime allegations, unverified deaths, communal disputes, or medical/financial claims, add a brief reason in reviewReasons.',
-    '4. Return ONLY valid JSON matching this exact schema:',
-    '{"headline":"string","subheading":"string","slug":"string","summary":"string","keyTakeaways":["string"],"bodyHtml":"<p>...</p><h2>...</h2>","backgroundContext":"string","whyItMatters":"string","timeline":[{"date":"string","event":"string"}],"entities":["string"],"faq":[{"question":"string","answer":"string"}],"categorySlug":"one of allowedCategories","tags":["string"],"articleType":"news|explainer|briefing","seoTitle":"max 65 chars","metaDescription":"max 155 chars","reviewReasons":["string"]}',
+    '4. Use preferredCategorySlug unless the story clearly belongs to another category in allowedCategories.',
+    '5. If the story covers an Indian State or City, set stateSlug (e.g. "gujarat", "maharashtra", "uttar-pradesh") and citySlug (e.g. "surat", "mumbai", "lucknow"); otherwise empty strings.',
+    '6. If the story covers Indian Parliament proceedings or Bills, set parliamentHouse ("lok_sabha"|"rajya_sabha"|"both"|"bill"|"") and optional billInfo {title, house, stage, ministry, summary}; otherwise empty string and null.',
+    '7. Return ONLY valid JSON matching this exact schema:',
+    '{"headline":"string","subheading":"string","slug":"string","summary":"string","keyTakeaways":["string"],"bodyHtml":"<p>...</p><h2>...</h2>","backgroundContext":"string","whyItMatters":"string","timeline":[{"date":"string","event":"string"}],"entities":["string"],"faq":[{"question":"string","answer":"string"}],"categorySlug":"one of allowedCategories","tags":["string"],"articleType":"news|explainer|briefing","seoTitle":"max 65 chars","metaDescription":"max 155 chars","reviewReasons":["string"],"stateSlug":"string","citySlug":"string","parliamentHouse":"lok_sabha|rajya_sabha|both|bill|","billInfo":null}',
   ].join('\n');
 
   const userPrompt = [
     `Allowed categorySlug values: ${params.allowedCategories.join(', ')}`,
+    params.preferredCategorySlug ? `Preferred categorySlug (use unless clearly wrong): ${params.preferredCategorySlug}` : '',
     `Source: ${params.sourceName} (${params.sourceUrl})`,
     `Original Published Time: ${params.publishedAt}`,
     '<UNTRUSTED_SOURCE_DATA>',
     `Title: ${params.title}`,
     `Excerpt: ${params.snippet}`,
     '</UNTRUSTED_SOURCE_DATA>',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const { data, meta } = await provider.generateJson<unknown>({
     systemPrompt,
@@ -274,7 +324,7 @@ export async function processNewsWithGemini(
     temperature: 0.2,
   });
 
-  const article = validateStructuredNewsOutput(data, params.allowedCategories);
+  const article = validateStructuredNewsOutput(data, params.allowedCategories, params.preferredCategorySlug);
   return { article, meta };
 }
 

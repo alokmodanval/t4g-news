@@ -2,13 +2,26 @@ import { escapeHtml, formatDisplayDate } from '@t4g/shared';
 import type {
   ArticleRecord,
   CategoryRecord,
+  CityRecord,
   EbookRecord,
   MacroIndicatorRecord,
   NewsSourceRecord,
   NovelChapterRecord,
   NovelRecord,
+  ParliamentBillRecord,
+  StateRecord,
   SupportedLanguage,
 } from '@t4g/shared';
+import { renderArticleCard } from './pages';
+
+export interface LiveWireCardItem {
+  title: string;
+  summary: string;
+  url: string;
+  publishedAt: string;
+  sourceName: string;
+  imageUrl?: string | null;
+}
 
 export function renderMacroPulseBar(indicators: MacroIndicatorRecord[], lang: SupportedLanguage = 'en'): string {
   const targetUrl = lang === 'hi' ? '/hi/category/india-progress' : '/category/india-progress';
@@ -343,6 +356,313 @@ export function renderSourcesRegistryBody(sources: NewsSourceRecord[]): string {
           </tbody>
         </table>
       </div>
+    </section>
+  `;
+}
+
+export function renderLiveWireCardsHtml(
+  items: LiveWireCardItem[],
+  heading: string,
+  lang: SupportedLanguage = 'en'
+): string {
+  if (!items.length) return '';
+  return `
+    <section style="margin:26px 0;">
+      <div class="section-head">
+        <h2><span class="live-dot" style="color:var(--accent);margin-right:8px;"></span>${escapeHtml(heading)}</h2>
+        <span class="badge">${lang === 'hi' ? 'लाइव सत्यापित फ़ीड' : 'Live Verified Wire'}</span>
+      </div>
+      <div class="grid-cards">
+        ${items
+          .map(
+            (it) => `<article class="card">
+              <div class="card-body">
+                <div class="card-cat">${escapeHtml(it.sourceName)}</div>
+                <h3 class="card-title"><a href="${escapeHtml(it.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(it.title)} &#8599;</a></h3>
+                <p class="card-summary">${escapeHtml(it.summary)}</p>
+                <div class="card-meta">${formatDisplayDate(it.publishedAt, lang)}</div>
+              </div>
+            </article>`
+          )
+          .join('')}
+      </div>
+    </section>
+  `;
+}
+
+export function renderStatesDirectoryBody(params: {
+  states: Array<StateRecord & { cities: CityRecord[] }>;
+  lang: SupportedLanguage;
+}): string {
+  const { states, lang } = params;
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const regions = ['All', 'North', 'West', 'South', 'East', 'Central', 'Northeast', 'Islands'];
+
+  return `
+    <section style="margin:22px 0 40px;">
+      <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 6px;">${
+        lang === 'hi' ? 'भारत के सभी राज्य और शहर — क्षेत्रीय समाचार' : 'India States & Cities News Hub'
+      }</h1>
+      <p style="color:var(--text-muted);margin:0 0 18px;">${
+        lang === 'hi'
+          ? 'भारत के सभी 28 राज्यों और 8 केंद्र शासित प्रदेशों के अपने राज्य और शहर की ताज़ा खबरें देखें।'
+          : 'Browse local and regional updates across all 28 Indian States, 8 Union Territories, and 220+ major cities.'
+      }</p>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <input class="input" id="state-city-filter" type="search" placeholder="${
+          lang === 'hi' ? 'राज्य या शहर का नाम खोजें (जैसे: गुजरात, सूरत, पटना)...' : 'Filter by state or city name (e.g. Gujarat, Surat, Patna)...'
+        }" style="max-width:440px;" />
+      </div>
+
+      <div class="pill-row" id="region-filter-pills">
+        ${regions
+          .map(
+            (r, idx) =>
+              `<button type="button" class="pill-btn ${idx === 0 ? 'active' : ''}" data-region="${escapeHtml(r)}">${escapeHtml(r)}</button>`
+          )
+          .join('')}
+      </div>
+
+      <div class="grid-cards" id="states-grid">
+        ${states
+          .map((st) => {
+            const stName = lang === 'hi' ? st.name_hi : st.name_en;
+            const cityTags = st.cities
+              .map(
+                (c) =>
+                  `<a class="badge" href="${prefix}/state/${escapeHtml(st.slug)}/${escapeHtml(c.slug)}" style="font-size:11.5px;">${escapeHtml(
+                    lang === 'hi' ? c.name_hi : c.name_en
+                  )}</a>`
+              )
+              .join('');
+            const searchHaystack = `${st.name_en} ${st.name_hi} ${st.capital_en} ${st.cities.map((c) => `${c.name_en} ${c.name_hi}`).join(' ')}`.toLowerCase();
+            return `<article class="card state-card" data-region="${escapeHtml(st.region)}" data-search="${escapeHtml(searchHaystack)}">
+              <div class="card-body">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span class="card-cat">${escapeHtml(st.region)} &middot; ${st.state_type === 'ut' ? 'UT' : 'State'}</span>
+                  <span class="badge">${st.article_count ?? 0} ${lang === 'hi' ? 'खबरें' : 'stories'}</span>
+                </div>
+                <h2 class="card-title"><a href="${prefix}/state/${escapeHtml(st.slug)}">${escapeHtml(stName)}</a></h2>
+                <div style="font-size:12px;color:var(--text-muted);">${lang === 'hi' ? 'राजधानी:' : 'Capital:'} ${escapeHtml(
+                  lang === 'hi' ? st.capital_hi : st.capital_en
+                )}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${cityTags}</div>
+                <div class="card-meta"><a href="${prefix}/state/${escapeHtml(st.slug)}" style="color:var(--accent-blue);font-weight:700;">${
+                  lang === 'hi' ? 'राज्य की खबरें देखें →' : 'Open State Wire →'
+                }</a></div>
+              </div>
+            </article>`;
+          })
+          .join('')}
+      </div>
+    </section>
+
+    <script>
+      (function(){
+        let activeRegion = 'All';
+        const cards = Array.from(document.querySelectorAll('.state-card'));
+        const input = document.getElementById('state-city-filter');
+        function applyFilter() {
+          const q = (input?.value || '').trim().toLowerCase();
+          cards.forEach(c => {
+            const rOk = activeRegion === 'All' || c.dataset.region === activeRegion;
+            const qOk = !q || (c.dataset.search || '').includes(q);
+            c.style.display = (rOk && qOk) ? 'flex' : 'none';
+          });
+        }
+        input?.addEventListener('input', applyFilter);
+        document.getElementById('region-filter-pills')?.addEventListener('click', e => {
+          const btn = e.target.closest('button[data-region]');
+          if (!btn) return;
+          document.querySelectorAll('#region-filter-pills .pill-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeRegion = btn.dataset.region || 'All';
+          applyFilter();
+        });
+      })();
+    </script>
+  `;
+}
+
+export function renderStateOrCityPageBody(params: {
+  state: StateRecord;
+  cities: CityRecord[];
+  activeCity?: CityRecord | null;
+  articles: ArticleRecord[];
+  liveItems: LiveWireCardItem[];
+  lang: SupportedLanguage;
+  page?: number;
+  hasNext?: boolean;
+  basePath: string;
+}): string {
+  const { state, cities, activeCity, articles, liveItems, lang, page = 1, hasNext = false, basePath } = params;
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const stName = lang === 'hi' ? state.name_hi : state.name_en;
+  const cityName = activeCity ? (lang === 'hi' ? activeCity.name_hi : activeCity.name_en) : '';
+
+  return `
+    <section style="margin:22px 0 40px;">
+      <nav aria-label="Breadcrumb" style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">
+        <a href="${prefix || '/'}">${lang === 'hi' ? 'होम' : 'Home'}</a> &rsaquo;
+        <a href="${prefix}/states">${lang === 'hi' ? 'राज्य और शहर' : 'States & Cities'}</a> &rsaquo;
+        <a href="${prefix}/state/${escapeHtml(state.slug)}">${escapeHtml(stName)}</a>
+        ${activeCity ? ` &rsaquo; <span>${escapeHtml(cityName)}</span>` : ''}
+      </nav>
+
+      <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 6px;">${
+        activeCity
+          ? lang === 'hi'
+            ? `${cityName} (${stName}) समाचार`
+            : `${cityName}, ${stName} News`
+          : lang === 'hi'
+          ? `${stName} — राज्य और शहर समाचार`
+          : `${stName} — State & City News`
+      }</h1>
+      <p style="color:var(--text-muted);margin:0 0 14px;">${
+        lang === 'hi'
+          ? 'अपने शहर का चयन करें और ताज़ा क्षेत्रीय अपडेट पढ़ें।'
+          : `Select any city in ${state.name_en} for localized updates and verified live coverage.`
+      }</p>
+
+      <div class="pill-row" aria-label="Cities in ${escapeHtml(state.name_en)}">
+        <a class="pill-btn ${!activeCity ? 'active' : ''}" href="${prefix}/state/${escapeHtml(state.slug)}">${
+    lang === 'hi' ? `सभी ${stName}` : `All ${stName}`
+  }</a>
+        ${cities
+          .map(
+            (c) =>
+              `<a class="pill-btn ${activeCity?.slug === c.slug ? 'active' : ''}" href="${prefix}/state/${escapeHtml(state.slug)}/${escapeHtml(
+                c.slug
+              )}">${escapeHtml(lang === 'hi' ? c.name_hi : c.name_en)}</a>`
+          )
+          .join('')}
+      </div>
+
+      ${
+        articles.length
+          ? `<div class="section-head"><h2>${
+              lang === 'hi' ? 'T4G न्यूज़ विशेष कवरेज' : 'T4G Newsroom Coverage'
+            }</h2></div><div class="grid-cards">${articles.map((a) => renderArticleCard(a, lang)).join('')}</div>`
+          : ''
+      }
+
+      ${
+        page > 1 || hasNext
+          ? `<div class="pagination">
+              ${page > 1 ? `<a class="btn btn-sm" href="${escapeHtml(basePath)}?page=${page - 1}">&larr; ${lang === 'hi' ? 'पिछला' : 'Previous'}</a>` : ''}
+              <span style="font-size:13px;color:var(--text-muted);">${lang === 'hi' ? `पृष्ठ ${page}` : `Page ${page}`}</span>
+              ${hasNext ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(basePath)}?page=${page + 1}">${lang === 'hi' ? 'अगला' : 'Next'} &rarr;</a>` : ''}
+            </div>`
+          : ''
+      }
+
+      ${renderLiveWireCardsHtml(
+        liveItems,
+        activeCity
+          ? lang === 'hi'
+            ? `${cityName} लाइव समाचार वायर`
+            : `Live ${cityName} News Wire`
+          : lang === 'hi'
+          ? `${stName} लाइव समाचार वायर`
+          : `Live ${stName} News Wire`,
+        lang
+      )}
+
+      ${
+        !articles.length && !liveItems.length
+          ? `<div class="empty-state">${
+              lang === 'hi' ? 'अभी ताज़ा क्षेत्रीय अपडेट लोड हो रहे हैं। कृपया कुछ देर बाद पुनः देखें।' : 'Regional updates sync automatically every 30 minutes.'
+            }</div>`
+          : ''
+      }
+    </section>
+  `;
+}
+
+export function renderParliamentPageBody(params: {
+  articles: ArticleRecord[];
+  bills: ParliamentBillRecord[];
+  liveItems: LiveWireCardItem[];
+  activeHouse?: string;
+  lang: SupportedLanguage;
+}): string {
+  const { articles, bills, liveItems, activeHouse, lang } = params;
+  const prefix = lang === 'hi' ? '/hi' : '';
+
+  return `
+    <section style="margin:22px 0 40px;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+        <span class="breaking-pill"><span class="live-dot"></span> ${lang === 'hi' ? 'संसद ट्रैकर' : 'PARLIAMENT WATCH'}</span>
+        <span style="font-size:13px;color:var(--text-muted);">${
+          lang === 'hi' ? 'लोकसभा, राज्यसभा और प्रमुख विधेयक (विधेयक / नए कानून)' : 'Lok Sabha, Rajya Sabha & Active Bills (Vidheyak)'
+        }</span>
+      </div>
+      <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 8px;">${
+        lang === 'hi' ? 'भारतीय संसद — लोकसभा, राज्यसभा और विधेयक अपडेट' : 'Indian Parliament — Lok Sabha, Rajya Sabha & Bills Tracker'
+      }</h1>
+      <p style="color:var(--text-muted);margin:0 0 16px;">${
+        lang === 'hi'
+          ? 'आज लोकसभा और राज्यसभा में क्या हुआ, कौन से विधेयक पेश या पारित हुए, और नए कानूनों की स्थिति जानें।'
+          : 'Track daily Lok Sabha & Rajya Sabha proceedings, newly introduced or passed Bills (Vidheyak), and enacted legislation.'
+      }</p>
+
+      <div class="pill-row">
+        <a class="pill-btn ${!activeHouse ? 'active' : ''}" href="${prefix}/parliament">${lang === 'hi' ? 'सभी संसद अपडेट' : 'All Sansad'}</a>
+        <a class="pill-btn ${activeHouse === 'lok_sabha' ? 'active' : ''}" href="${prefix}/parliament?house=lok_sabha">${
+    lang === 'hi' ? 'लोकसभा' : 'Lok Sabha'
+  }</a>
+        <a class="pill-btn ${activeHouse === 'rajya_sabha' ? 'active' : ''}" href="${prefix}/parliament?house=rajya_sabha">${
+    lang === 'hi' ? 'राज्यसभा' : 'Rajya Sabha'
+  }</a>
+        <a class="pill-btn ${activeHouse === 'bill' ? 'active' : ''}" href="${prefix}/parliament?house=bill">${
+    lang === 'hi' ? 'विधेयक / बिल' : 'Bills & Vidheyak'
+  }</a>
+      </div>
+
+      ${
+        bills.length
+          ? `<section style="margin-bottom:28px;">
+              <div class="section-head">
+                <h2>${lang === 'hi' ? 'प्रमुख विधेयक और कानून स्थिति' : 'Tracked Bills & Legislative Status'}</h2>
+                <span class="badge">${bills.length} ${lang === 'hi' ? 'बिल' : 'tracked'}</span>
+              </div>
+              <div class="grid-cards">
+                ${bills
+                  .map(
+                    (b) => `<article class="card">
+                      <div class="card-body">
+                        <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                          <span class="card-cat">${escapeHtml(b.house)}</span>
+                          <span class="badge" style="color:var(--accent);">${escapeHtml(b.bill_stage)}</span>
+                        </div>
+                        <h3 class="card-title"><a href="${escapeHtml(b.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+                      lang === 'hi' && b.title_hi ? b.title_hi : b.title_en
+                    )} &#8599;</a></h3>
+                        <p class="card-summary">${escapeHtml(lang === 'hi' && b.summary_hi ? b.summary_hi : b.summary_en)}</p>
+                        <div class="card-meta">${b.ministry ? `${escapeHtml(b.ministry)} &middot; ` : ''}${escapeHtml(b.source_name)}</div>
+                      </div>
+                    </article>`
+                  )
+                  .join('')}
+              </div>
+            </section>`
+          : ''
+      }
+
+      ${
+        articles.length
+          ? `<div class="section-head"><h2>${
+              lang === 'hi' ? 'संसद कार्यवाही और विशेष रिपोर्ट' : 'Parliament Proceedings & Analysis'
+            }</h2></div><div class="grid-cards">${articles.map((a) => renderArticleCard(a, lang)).join('')}</div>`
+          : ''
+      }
+
+      ${renderLiveWireCardsHtml(
+        liveItems,
+        lang === 'hi' ? 'लोकसभा / राज्यसभा लाइव समाचार वायर' : 'Live Lok Sabha, Rajya Sabha & Bills Wire',
+        lang
+      )}
     </section>
   `;
 }

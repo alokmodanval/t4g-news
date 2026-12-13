@@ -28,7 +28,7 @@ export function renderLayout(opts: LayoutOptions): string {
   const canonicalUrl = `${siteUrl}${opts.canonicalPath}`;
   const ogImage = opts.ogImage || `${siteUrl}/og-default.svg`;
   const featuredCats = opts.categories.filter((c) => c.is_featured === 1);
-  const primaryCats = featuredCats.slice(0, 6);
+  const primaryCats = featuredCats.slice(0, 5);
   const extraCats = opts.categories.filter((c) => !primaryCats.some((p) => p.id === c.id));
   const langPrefix = lang === 'hi' ? '/hi' : '';
   const switchUrl = opts.switchLangUrl || (lang === 'hi' ? '/' : '/hi');
@@ -161,6 +161,8 @@ export function renderLayout(opts: LayoutOptions): string {
       <div class="mobile-pill-strip" aria-label="Quick Sections">
         <a class="nav-pill" href="${langPrefix || '/'}">${lang === 'hi' ? 'होम' : 'Home'}</a>
         <a class="nav-pill live-pill" href="${langPrefix}/live"><span class="live-dot" style="margin-right:4px;"></span>${lang === 'hi' ? 'लाइव' : 'Live'}</a>
+        <a class="nav-pill" href="${langPrefix}/states">${lang === 'hi' ? 'राज्य/शहर' : 'States'}</a>
+        <a class="nav-pill" href="${langPrefix}/parliament">${lang === 'hi' ? 'संसद' : 'Parliament'}</a>
         <a class="nav-pill" href="${langPrefix}/latest">${lang === 'hi' ? 'ताज़ा' : 'Latest'}</a>
         <a class="nav-pill" href="${langPrefix}/trending">${lang === 'hi' ? 'ट्रेंडिंग' : 'Trending'}</a>
         ${primaryCats
@@ -177,18 +179,20 @@ export function renderLayout(opts: LayoutOptions): string {
             <a href="${langPrefix || '/'}">${lang === 'hi' ? 'होम' : 'Home'}</a>
             <a href="${langPrefix}/live" style="color:var(--accent);">&#9679; ${lang === 'hi' ? 'लाइव' : 'Live'}</a>
             <a href="${langPrefix}/latest">${lang === 'hi' ? 'ताज़ा खबरें' : 'Latest'}</a>
-            <a href="${langPrefix}/trending">${lang === 'hi' ? 'ट्रेंडिंग' : 'Trending'}</a>
+            <a href="${langPrefix}/states">${lang === 'hi' ? 'राज्य और शहर' : 'States & Cities'}</a>
+            <a href="${langPrefix}/parliament">${lang === 'hi' ? 'संसद / बिल' : 'Parliament'}</a>
             ${primaryCats
               .map(
                 (c) =>
                   `<a href="${langPrefix}/category/${escapeHtml(c.slug)}">${escapeHtml(lang === 'hi' ? c.name_hi : c.name_en)}</a>`
               )
               .join('')}
-            <a href="${langPrefix}/explainers">${lang === 'hi' ? 'एक्सप्लेनर्स' : 'Explainers'}</a>
           </div>
           <div class="more-menu">
             <button class="btn btn-sm" type="button" id="more-cats-btn" aria-expanded="false">${lang === 'hi' ? 'सभी विषय' : 'All Sections'} &#9662;</button>
             <div class="more-dropdown" id="more-cats-dropdown">
+              <a href="${langPrefix}/trending">${lang === 'hi' ? 'ट्रेंडिंग न्यूज़' : 'Trending'}</a>
+              <a href="${langPrefix}/explainers">${lang === 'hi' ? 'एक्सप्लेनर्स' : 'Explainers'}</a>
               <a href="${langPrefix}/fact-checks">${lang === 'hi' ? 'फैक्ट चेक' : 'Fact Checks'}</a>
               <a href="${langPrefix}/briefing">${lang === 'hi' ? 'दैनिक ब्रीफिंग' : 'Daily Briefing'}</a>
               <a href="/sources">${lang === 'hi' ? 'समाचार स्रोत' : 'News Sources'}</a>
@@ -226,6 +230,8 @@ export function renderLayout(opts: LayoutOptions): string {
     <div class="drawer-grid">
       <a class="drawer-link" href="${langPrefix || '/'}">${lang === 'hi' ? 'होम' : 'Home'}</a>
       <a class="drawer-link" href="${langPrefix}/live" style="color:var(--accent);">&#9679; ${lang === 'hi' ? 'लाइव वायर' : 'Live Wire'}</a>
+      <a class="drawer-link" href="${langPrefix}/states">${lang === 'hi' ? 'राज्य और शहर' : 'States & Cities'}</a>
+      <a class="drawer-link" href="${langPrefix}/parliament">${lang === 'hi' ? 'संसद / बिल' : 'Parliament'}</a>
       <a class="drawer-link" href="${langPrefix}/latest">${lang === 'hi' ? 'ताज़ा खबरें' : 'Latest'}</a>
       <a class="drawer-link" href="${langPrefix}/trending">${lang === 'hi' ? 'ट्रेंडिंग' : 'Trending'}</a>
       <a class="drawer-link" href="${langPrefix}/briefing">${lang === 'hi' ? 'दैनिक ब्रीफिंग' : 'Briefing'}</a>
@@ -265,13 +271,13 @@ export function renderLayout(opts: LayoutOptions): string {
           <h3>${lang === 'hi' ? 'विभाग' : 'Sections'}</h3>
           <ul>
             <li><a href="${langPrefix}/live">${lang === 'hi' ? 'लाइव वायर' : 'Live Wire'}</a></li>
+            <li><a href="${langPrefix}/states">${lang === 'hi' ? 'राज्य और शहर' : 'States & Cities'}</a></li>
+            <li><a href="${langPrefix}/parliament">${lang === 'hi' ? 'संसद / लोकसभा / राज्यसभा' : 'Parliament & Bills'}</a></li>
             <li><a href="${langPrefix}/latest">${lang === 'hi' ? 'ताज़ा खबरें' : 'Latest News'}</a></li>
             <li><a href="${langPrefix}/trending">${lang === 'hi' ? 'ट्रेंडिंग' : 'Trending'}</a></li>
             <li><a href="${langPrefix}/briefing">${lang === 'hi' ? 'दैनिक ब्रीफिंग' : 'Daily Briefing'}</a></li>
             <li><a href="${langPrefix}/explainers">${lang === 'hi' ? 'एक्सप्लेनर्स' : 'Explainers'}</a></li>
             <li><a href="${langPrefix}/fact-checks">${lang === 'hi' ? 'फैक्ट चेक' : 'Fact Checks'}</a></li>
-            <li><a href="/ebooks">${lang === 'hi' ? 'ई-बुक्स लाइब्रेरी' : 'Ebooks Library'}</a></li>
-            <li><a href="/novels">${lang === 'hi' ? 'उपन्यास लाइब्रेरी' : 'Novels Library'}</a></li>
           </ul>
         </div>
         <div>

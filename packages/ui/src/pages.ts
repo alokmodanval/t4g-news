@@ -1,5 +1,7 @@
 import { BRAND, escapeHtml, formatArticleTypeLabel, formatDisplayDate, safeJsonParse } from '@t4g/shared';
 import type { ArticleRecord, CategoryRecord, EbookRecord, NovelRecord, SupportedLanguage } from '@t4g/shared';
+import { renderLiveWireCardsHtml } from './extra-pages';
+import type { LiveWireCardItem } from './extra-pages';
 
 function getCategoryGradient(slug: string | undefined): string {
   switch (slug) {
@@ -136,6 +138,23 @@ export function renderHomePageBody(params: {
 
   return `
     ${heroSection}
+
+    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:0 0 28px;">
+      <a href="${prefix}/states" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+          <div class="card-cat">${lang === 'hi' ? 'सभी 36 राज्य और 220+ शहर' : 'All 36 States & 220+ Cities'}</div>
+          <div style="font-family:var(--font-serif);font-size:18px;font-weight:700;">${lang === 'hi' ? 'अपने राज्य और शहर की खबरें देखें' : 'India States & City News Hub'}</div>
+        </div>
+        <span class="btn btn-primary btn-sm">&rarr;</span>
+      </a>
+      <a href="${prefix}/parliament" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+          <div class="card-cat">${lang === 'hi' ? 'लोकसभा • राज्यसभा • विधेयक' : 'Lok Sabha • Rajya Sabha • Bills'}</div>
+          <div style="font-family:var(--font-serif);font-size:18px;font-weight:700;">${lang === 'hi' ? 'संसद कार्यवाही और नए कानून ट्रैकर' : 'Parliament & Bills Live Tracker'}</div>
+        </div>
+        <span class="btn btn-accent btn-sm">&rarr;</span>
+      </a>
+    </section>
 
     <section id="for-you-section" style="display:none;">
       <div class="section-head">
@@ -547,6 +566,7 @@ export function renderListingPageBody(params: {
   title: string;
   description?: string;
   articles: ArticleRecord[];
+  liveItems?: LiveWireCardItem[];
   lang?: SupportedLanguage;
   query?: string;
   categories?: CategoryRecord[];
@@ -557,6 +577,7 @@ export function renderListingPageBody(params: {
   const lang = params.lang || 'en';
   const page = params.page ?? 1;
   const basePath = params.basePath || '';
+  const liveItems = params.liveItems ?? [];
   const buildPageHref = (p: number) => {
     const sp = new URLSearchParams();
     if (params.query) sp.set('q', params.query);
@@ -588,6 +609,8 @@ export function renderListingPageBody(params: {
       ${
         params.articles.length
           ? `<div class="grid-cards">${params.articles.map((a) => renderArticleCard(a, lang)).join('')}</div>`
+          : liveItems.length
+          ? ''
           : `<div class="empty-state">${
               lang === 'hi'
                 ? 'इस श्रेणी में अभी कोई प्रकाशित लेख उपलब्ध नहीं है। अन्य श्रेणियां या लाइव वायर देखें।'
@@ -603,6 +626,11 @@ export function renderListingPageBody(params: {
             </div>`
           : ''
       }
+      ${renderLiveWireCardsHtml(
+        liveItems,
+        lang === 'hi' ? `${params.title} — लाइव समाचार वायर` : `${params.title} — Live News Wire`,
+        lang
+      )}
     </section>
   `;
 }

@@ -4,10 +4,18 @@ import { evaluateEditorialGate, calculateTrendingScore, canTransition } from '@t
 import { CompositeAIProvider, validateStructuredNewsOutput } from '@t4g/ai';
 import type { AIProvider } from '@t4g/ai';
 import { normalizeCanonicalUrl, parseFeedPayload, titleTokenSimilarity, isNonNewsEvergreenUrl } from '@t4g/news-ingestion';
-import { selectDiverseQueueItems } from '@t4g/automation';
+import { selectDiverseQueueItems, selectCategoryStarvedQueue, detectStateAndCity, detectParliamentHouse } from '@t4g/automation';
 import { buildGoogleNewsSitemapXml, buildRobotsTxt, buildRssFeedXml } from '@t4g/seo';
 import { formatArticleTypeLabel } from '@t4g/shared';
-import { renderAdminDashboardBody, renderLayout, renderLiveWireBody, renderMacroPulseBar, renderSavedAndPreferencesBody } from '@t4g/ui';
+import {
+  renderAdminDashboardBody,
+  renderLayout,
+  renderLiveWireBody,
+  renderMacroPulseBar,
+  renderParliamentPageBody,
+  renderSavedAndPreferencesBody,
+  renderStatesDirectoryBody,
+} from '@t4g/ui';
 
 describe('Security & SSRF Guard', () => {
   it('blocks localhost, private IPs, and cloud metadata endpoints', () => {
@@ -232,5 +240,48 @@ describe('30-Min Automation Diversity, Image Extraction & Mobile UI QA', () => {
     expect(admin).toContain('/api/auth/me');
     expect(admin).toContain('id="admin-toolbar" style="display:none;');
     expect(formatArticleTypeLabel('fact_check', 'en')).toBe('Fact Check');
+  });
+});
+
+describe('States, Cities, Parliament & Category Starvation Priority', () => {
+  it('prioritizes empty categories first in selectCategoryStarvedQueue', () => {
+    const items = [
+      { id: 's1', source_id: 'src-science', default_category_slug: 'science' },
+      { id: 's2', source_id: 'src-science', default_category_slug: 'science' },
+      { id: 'g1', source_id: 'src-gaming', default_category_slug: 'gaming' },
+      { id: 'a1', source_id: 'src-auto', default_category_slug: 'automobile' },
+    ];
+    const picked = selectCategoryStarvedQueue(items, { science: 55, gaming: 0, automobile: 0 }, 2);
+    expect(picked.map((x) => x.default_category_slug).sort()).toEqual(['automobile', 'gaming']);
+  });
+
+  it('detects Indian state, city, and Parliament house from headlines', () => {
+    const states = [
+      {
+        id: 1,
+        slug: 'gujarat',
+        name_en: 'Gujarat',
+        name_hi: 'गुजरात',
+        state_type: 'state' as const,
+        region: 'West',
+        capital_en: 'Gandhinagar',
+        capital_hi: 'गांधीनगर',
+        display_order: 1,
+        is_active: 1,
+        cities: [{ id: 1, state_id: 1, slug: 'surat', name_en: 'Surat', name_hi: 'सूरत', is_capital: 0, is_active: 1 }],
+      },
+    ];
+    expect(detectStateAndCity('Surat launches new metro phase in Gujarat', states)).toEqual({
+      stateSlug: 'gujarat',
+      citySlug: 'surat',
+    });
+    expect(detectParliamentHouse('Lok Sabha passes Banking Laws Amendment Bill')).toBe('lok_sabha');
+    expect(detectParliamentHouse('Rajya Sabha debates Digital Competition Bill')).toBe('rajya_sabha');
+
+    const statesHtml = renderStatesDirectoryBody({ states, lang: 'hi' });
+    expect(statesHtml).toContain('/hi/state/gujarat/surat');
+    const parlHtml = renderParliamentPageBody({ articles: [], bills: [], liveItems: [], lang: 'hi' });
+    expect(parlHtml).toContain('लोकसभा');
+    expect(parlHtml).toContain('राज्यसभा');
   });
 });

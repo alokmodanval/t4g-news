@@ -121,6 +121,50 @@ export interface ArticleRecord {
   created_at: string;
   view_count: number;
   trending_score: number;
+  state_slug?: string | null;
+  city_slug?: string | null;
+  parliament_house?: string | null;
+}
+
+export interface StateRecord {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_hi: string;
+  state_type: 'state' | 'ut';
+  region: string;
+  capital_en: string;
+  capital_hi: string;
+  display_order: number;
+  last_fetched_at?: string | null;
+  is_active: number;
+  article_count?: number;
+}
+
+export interface CityRecord {
+  id: number;
+  state_id: number;
+  slug: string;
+  name_en: string;
+  name_hi: string;
+  is_capital: number;
+  is_active: number;
+}
+
+export interface ParliamentBillRecord {
+  id: string;
+  slug: string;
+  title_en: string;
+  title_hi: string;
+  house: string;
+  bill_stage: string;
+  ministry: string;
+  summary_en: string;
+  summary_hi: string;
+  source_name: string;
+  source_url: string;
+  updated_at: string;
+  created_at: string;
 }
 
 export interface NewsSourceRecord {

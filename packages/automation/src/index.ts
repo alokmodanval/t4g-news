@@ -7,17 +7,19 @@ import {
   acquireJobLock,
   getActiveCategories,
   getActiveNewsSources,
+  getAllStatesWithCities,
   getDailyAiTokensUsed,
   getSystemSetting,
   pruneOldNewsData,
   releaseJobLock,
+  upsertParliamentBill,
 } from '@t4g/database';
 import { calculateTrendingScore, evaluateEditorialGate } from '@t4g/editorial';
-import { fetchPermittedSource, isNonNewsEvergreenUrl, titleTokenSimilarity } from '@t4g/news-ingestion';
+import { fetchLiveGoogleNewsWire, fetchPermittedSource, isNonNewsEvergreenUrl, titleTokenSimilarity } from '@t4g/news-ingestion';
 import { randomTokenHex, sha256Hex } from '@t4g/security';
 import { pingIndexNow } from '@t4g/seo';
-import { BRAND, estimateReadingTime } from '@t4g/shared';
-import type { Env } from '@t4g/shared';
+import { BRAND, estimateReadingTime, slugify } from '@t4g/shared';
+import type { CityRecord, Env, StateRecord } from '@t4g/shared';
 
 export interface PipelineSummary {
   jobId: string;
@@ -55,6 +57,98 @@ export function selectDiverseQueueItems<T extends { source_id: string }>(items: 
     idx++;
   }
   return selected;
+}
+
+/**
+ * Prioritizes items whose target category currently has the fewest published articles
+ * (0-count categories first), round-robin across sources so no category stays empty.
+ */
+export function selectCategoryStarvedQueue<
+  T extends { source_id: string; default_category_slug?: string | null }
+>(items: T[], categoryCounts: Record<string, number>, limit: number): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const key = item.source_id;
+    const list = buckets.get(key);
+    if (list) list.push(item);
+    else buckets.set(key, [item]);
+  }
+  const sortedBuckets = Array.from(buckets.values()).sort((a, b) => {
+    const catA = a[0]?.default_category_slug || 'india';
+    const catB = b[0]?.default_category_slug || 'india';
+    return (categoryCounts[catA] ?? 0) - (categoryCounts[catB] ?? 0);
+  });
+
+  const selected: T[] = [];
+  let idx = 0;
+  while (selected.length < limit && sortedBuckets.some((q) => q.length > 0)) {
+    const q = sortedBuckets[idx % sortedBuckets.length]!;
+    const next = q.shift();
+    if (next) selected.push(next);
+    idx++;
+  }
+  return selected;
+}
+
+export function detectStateAndCity(
+  text: string,
+  statesWithCities: Array<StateRecord & { cities: CityRecord[] }>,
+  aiStateSlug?: string,
+  aiCitySlug?: string
+): { stateSlug: string | null; citySlug: string | null } {
+  const lower = text.toLowerCase();
+
+  // First honor AI-identified slugs if valid
+  if (aiStateSlug) {
+    const st = statesWithCities.find((s) => s.slug === aiStateSlug);
+    if (st) {
+      const ct = aiCitySlug ? st.cities.find((c) => c.slug === aiCitySlug) : undefined;
+      return { stateSlug: st.slug, citySlug: ct?.slug ?? null };
+    }
+  }
+
+  // Deterministic city match first (city implies its state)
+  for (const st of statesWithCities) {
+    for (const city of st.cities) {
+      if (city.name_en.length >= 4) {
+        const escaped = city.name_en.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+          return { stateSlug: st.slug, citySlug: city.slug };
+        }
+      }
+    }
+  }
+
+  // Fallback to state name match
+  for (const st of statesWithCities) {
+    const cleanName = st.name_en.replace(/\s*\([^)]*\)/g, '').trim().toLowerCase();
+    if (cleanName.length >= 3) {
+      const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+        return { stateSlug: st.slug, citySlug: null };
+      }
+    }
+  }
+
+  return { stateSlug: null, citySlug: null };
+}
+
+export function detectParliamentHouse(
+  text: string,
+  aiHouse?: string | null
+): 'lok_sabha' | 'rajya_sabha' | 'both' | 'bill' | null {
+  if (aiHouse === 'lok_sabha' || aiHouse === 'rajya_sabha' || aiHouse === 'both' || aiHouse === 'bill') {
+    return aiHouse;
+  }
+  const hasLS = /\blok\s+sabha\b|लोकसभा/i.test(text);
+  const hasRS = /\brajya\s+sabha\b|राज्यसभा/i.test(text);
+  const hasBill = /\b(bill|amendment bill|vidheyak|ordinance)\b|विधेयक/i.test(text);
+  if (hasLS && hasRS) return 'both';
+  if (hasLS) return 'lok_sabha';
+  if (hasRS) return 'rajya_sabha';
+  if (hasBill && /\bparliament\b|sansad|संसद/i.test(text)) return 'bill';
+  return null;
 }
 
 const WORLD_BANK_INDICATORS = [
@@ -212,21 +306,23 @@ export async function runHalfHourlyNewsPipeline(
       await getSystemSetting(
         env.DB,
         'max_articles_per_run',
-        await getSystemSetting(env.DB, 'max_articles_per_hour', env.AI_MAX_ARTICLES_PER_HOUR || '4')
+        await getSystemSetting(env.DB, 'max_articles_per_hour', env.AI_MAX_ARTICLES_PER_HOUR || '8')
       ),
       10
     );
     const dailyBudget = parseInt(
-      await getSystemSetting(env.DB, 'daily_token_budget', env.AI_DAILY_TOKEN_BUDGET || '250000'),
+      await getSystemSetting(env.DB, 'daily_token_budget', env.AI_DAILY_TOKEN_BUDGET || '500000'),
       10
     );
     const autoTranslateHi = (await getSystemSetting(env.DB, 'auto_translate_hindi', 'true')) === 'true';
 
-    // Step 1: Collect from permitted active multi-region sources (respecting rate_limit_minutes on cron)
+    const statesWithCities = await getAllStatesWithCities(env.DB, 'en');
+
+    // Step 1A: Collect from permitted active multi-region sources (respecting rate_limit_minutes on cron)
     const sources = await getActiveNewsSources(env.DB);
     const recentTitles =
       (
-        await env.DB.prepare("SELECT headline FROM articles WHERE created_at >= datetime('now', '-48 hours') LIMIT 160").all<{
+        await env.DB.prepare("SELECT headline FROM articles WHERE created_at >= datetime('now', '-48 hours') LIMIT 200").all<{
           headline: string;
         }>()
       ).results?.map((r) => r.headline) ?? [];
@@ -298,6 +394,41 @@ export async function runHalfHourlyNewsPipeline(
       }
     }
 
+    // Step 1B: Rotating Indian State & City ingestion (2 least-recently-fetched states per run -> all 36 states/UTs stay fresh)
+    try {
+      const statesToSync =
+        (
+          await env.DB.prepare(
+            "SELECT * FROM states WHERE is_active = 1 ORDER BY COALESCE(last_fetched_at, '1970-01-01') ASC, display_order ASC LIMIT 2"
+          ).all<StateRecord>()
+        ).results ?? [];
+
+      for (const st of statesToSync) {
+        const cleanSt = st.name_en.replace(/\s*\([^)]*\)/g, '').trim();
+        const query = `"${cleanSt}" OR "${st.capital_en}" news when:3d`;
+        const stateItems = await fetchLiveGoogleNewsWire(query, 'en', 4);
+        for (const sItem of stateItems) {
+          if (recentTitles.some((t) => titleTokenSimilarity(t, sItem.title) >= 0.72)) continue;
+          const hash = await sha256Hex(`${sItem.url}|${sItem.title.toLowerCase()}`);
+          const rawId = `raw_${randomTokenHex(8)}`;
+          const ins = await env.DB.prepare(
+            `INSERT OR IGNORE INTO raw_news_items
+             (id, source_id, external_guid, canonical_url, title, summary, content_snippet, image_url, published_at, content_hash, status)
+             VALUES (?, 'src-india-states', ?, ?, ?, ?, ?, ?, ?, ?, 'validated')`
+          )
+            .bind(rawId, sItem.url, sItem.url, sItem.title, sItem.summary, sItem.summary, sItem.imageUrl, sItem.publishedAt, hash)
+            .run();
+          if ((ins.meta?.changes ?? 0) > 0) {
+            discovered++;
+            recentTitles.push(sItem.title);
+          }
+        }
+        await env.DB.prepare("UPDATE states SET last_fetched_at = datetime('now') WHERE id = ?").bind(st.id).run();
+      }
+    } catch (stateErr) {
+      console.error('State rotation non-fatal error:', stateErr);
+    }
+
     // Step 2: Process pending validated items using Gemini Primary (+ Groq automatic failover)
     const aiProvider = createConfiguredAIProvider({
       GEMINI_API_KEY: env.GEMINI_API_KEY,
@@ -354,7 +485,7 @@ export async function runHalfHourlyNewsPipeline(
       };
     }
 
-    const maxPerDay = Number(await getSystemSetting(env.DB, 'max_articles_per_day', env.AI_MAX_ARTICLES_PER_DAY || '48'));
+    const maxPerDay = Number(await getSystemSetting(env.DB, 'max_articles_per_day', env.AI_MAX_ARTICLES_PER_DAY || '120'));
     const today = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM articles WHERE is_ai_assisted = 1 AND language = 'en' AND date(created_at) = date('now')"
     ).first<{ count: number }>();
@@ -372,33 +503,46 @@ export async function runHalfHourlyNewsPipeline(
       published_at: string;
       content_hash: string;
       source_name: string;
+      default_category_slug: string | null;
       reliability_tier: 'official' | 'high' | 'standard';
       requires_manual_review: number;
     };
+
+    const catCountRows =
+      (
+        await env.DB.prepare(
+          `SELECT c.slug, COUNT(a.id) AS cnt
+           FROM categories c
+           LEFT JOIN articles a ON a.category_id = c.id AND a.workflow_status = 'published' AND a.language = 'en'
+           GROUP BY c.id`
+        ).all<{ slug: string; cnt: number }>()
+      ).results ?? [];
+    const categoryCounts: Record<string, number> = {};
+    for (const r of catCountRows) categoryCounts[r.slug] = r.cnt;
 
     const candidateRows =
       runCap > 0
         ? (
             await env.DB.prepare(
-              `SELECT r.*, s.name AS source_name, s.reliability_tier, s.requires_manual_review
+              `SELECT r.*, s.name AS source_name, s.default_category_slug, s.reliability_tier, s.requires_manual_review
                FROM raw_news_items r
                JOIN news_sources s ON s.id = r.source_id
-               WHERE r.status = 'validated' AND s.is_active = 1
+               WHERE r.status = 'validated' AND (s.is_active = 1 OR s.id = 'src-india-states')
                ORDER BY r.published_at DESC
-               LIMIT 60`
+               LIMIT 160`
             ).all<RawQueueRow>()
           ).results ?? []
         : [];
 
-    const queue = selectDiverseQueueItems(
+    const queue = selectCategoryStarvedQueue(
       candidateRows.filter((row) => !isNonNewsEvergreenUrl(row.canonical_url)),
+      categoryCounts,
       runCap
     );
 
     const siteUrl = env.SITE_URL || BRAND.siteUrl;
 
-    for (const item of queue) {
-      if (usedToday + tokensUsed >= dailyBudget) break;
+    const processSingleItem = async (item: RawQueueRow) => {
       try {
         await env.DB.prepare("UPDATE raw_news_items SET status = 'processing' WHERE id = ?").bind(item.id).run();
 
@@ -409,6 +553,7 @@ export async function runHalfHourlyNewsPipeline(
           snippet: item.content_snippet || item.summary,
           publishedAt: item.published_at,
           allowedCategories,
+          preferredCategorySlug: item.default_category_slug,
         });
 
         tokensUsed += meta.totalTokens;
@@ -434,7 +579,7 @@ export async function runHalfHourlyNewsPipeline(
           await env.DB.prepare("UPDATE raw_news_items SET status = 'rejected', rejection_reason = ? WHERE id = ?")
             .bind(gate.reasons.join('; '), item.id)
             .run();
-          continue;
+          return;
         }
 
         const articleId = `art_${randomTokenHex(8)}`;
@@ -443,6 +588,10 @@ export async function runHalfHourlyNewsPipeline(
         const dedupHash = await sha256Hex(`en|${item.canonical_url}`);
         const nowIso = new Date().toISOString();
         const trendScore = calculateTrendingScore({ views: 1, publishedAtIso: nowIso });
+
+        const combinedText = `${article.headline} ${article.summary} ${item.title}`;
+        const geo = detectStateAndCity(combinedText, statesWithCities, article.stateSlug, article.citySlug);
+        const parliamentHouse = detectParliamentHouse(combinedText, article.parliamentHouse);
 
         const sourceAgeMs = Date.now() - new Date(item.published_at).getTime();
         const isBreaking =
@@ -469,9 +618,9 @@ export async function runHalfHourlyNewsPipeline(
             article_type, category_id, author_id, featured_image_url, featured_image_alt,
             featured_image_credit, reading_time_minutes, seo_title, meta_description,
             workflow_status, verification_status, review_reasons, is_ai_assisted,
-            is_breaking, is_editors_pick,
+            is_breaking, is_editors_pick, state_slug, city_slug, parliament_house,
             source_published_at, published_at, trending_score, dedup_hash
-          ) VALUES (?, ?, 'en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, 'en', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
           .bind(
             articleId,
@@ -499,6 +648,9 @@ export async function runHalfHourlyNewsPipeline(
             JSON.stringify(gate.reasons),
             isBreaking,
             isEditorsPick,
+            geo.stateSlug,
+            geo.citySlug,
+            parliamentHouse,
             item.published_at,
             gate.decision === 'published' ? nowIso : null,
             trendScore,
@@ -506,7 +658,6 @@ export async function runHalfHourlyNewsPipeline(
           )
           .run();
 
-        // Store tags for /topic/:slug discovery
         for (const tagSlug of article.tags.slice(0, 5)) {
           await env.DB.prepare('INSERT OR IGNORE INTO tags (slug, name) VALUES (?, ?)').bind(tagSlug, tagSlug.replace(/-/g, ' ')).run();
           const tRow = await env.DB.prepare('SELECT id FROM tags WHERE slug = ?').bind(tagSlug).first<{ id: number }>();
@@ -528,10 +679,15 @@ export async function runHalfHourlyNewsPipeline(
           published++;
           newlyPublishedUrls.push(`${siteUrl}/news/${uniqueSlug}`);
 
+          let hiTitleForBill = '';
+          let hiSummaryForBill = '';
+
           if (autoTranslateHi && usedToday + tokensUsed < dailyBudget) {
             try {
               const { translation, meta: trMeta } = await translateArticleToHindiWithGemini(aiProvider, article);
               tokensUsed += trMeta.totalTokens;
+              hiTitleForBill = translation.headline;
+              hiSummaryForBill = translation.summary;
               await env.DB.prepare(
                 `INSERT INTO ai_usage (provider, model, task_type, prompt_tokens, completion_tokens, total_tokens, latency_ms, success)
                  VALUES (?, ?, 'hindi_translation', ?, ?, ?, ?, 1)`
@@ -544,9 +700,9 @@ export async function runHalfHourlyNewsPipeline(
                   background_context, why_it_matters, article_type, category_id, author_id,
                   featured_image_url, featured_image_alt, featured_image_credit, reading_time_minutes,
                   seo_title, meta_description, workflow_status, verification_status, is_ai_assisted,
-                  is_breaking, is_editors_pick,
+                  is_breaking, is_editors_pick, state_slug, city_slug, parliament_house,
                   source_published_at, published_at, trending_score, dedup_hash
-                ) VALUES (?, ?, 'hi', ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, 'published', ?, 1, ?, ?, ?, ?, ?, ?)`
+                ) VALUES (?, ?, 'hi', ?, ?, ?, ?, ?, ?, ?, ?, ?, 't4g-editorial-desk', ?, ?, ?, ?, ?, ?, 'published', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
               )
                 .bind(
                   hiId,
@@ -569,6 +725,9 @@ export async function runHalfHourlyNewsPipeline(
                   gate.verificationStatus,
                   isBreaking,
                   isEditorsPick,
+                  geo.stateSlug,
+                  geo.citySlug,
+                  parliamentHouse,
                   item.published_at,
                   nowIso,
                   trendScore,
@@ -588,6 +747,22 @@ export async function runHalfHourlyNewsPipeline(
               console.error('Hindi translation skipped:', trErr);
             }
           }
+
+          if (article.billInfo) {
+            await upsertParliamentBill(env.DB, {
+              id: `bill_${randomTokenHex(6)}`,
+              slug: slugify(article.billInfo.title),
+              titleEn: article.billInfo.title,
+              titleHi: hiTitleForBill,
+              house: article.billInfo.house,
+              billStage: article.billInfo.stage,
+              ministry: article.billInfo.ministry,
+              summaryEn: article.billInfo.summary,
+              summaryHi: hiSummaryForBill,
+              sourceName: item.source_name,
+              sourceUrl: item.canonical_url,
+            });
+          }
         } else {
           pendingReview++;
         }
@@ -604,6 +779,12 @@ export async function runHalfHourlyNewsPipeline(
           .bind(`fail_${randomTokenHex(6)}`, JSON.stringify({ raw_item_id: item.id }), msg.slice(0, 500))
           .run();
       }
+    };
+
+    for (let i = 0; i < queue.length; i += 3) {
+      if (usedToday + tokensUsed >= dailyBudget) break;
+      const batch = queue.slice(i, i + 3);
+      await Promise.allSettled(batch.map((item) => processSingleItem(item)));
     }
 
     if (published > 0 && env.CACHE) {
