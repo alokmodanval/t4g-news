@@ -10,6 +10,7 @@ import {
   getAllStatesWithCities,
   getDailyAiTokensUsed,
   getSystemSetting,
+  insertBroadcastNotification,
   pruneOldNewsData,
   releaseJobLock,
   upsertParliamentBill,
@@ -678,6 +679,19 @@ export async function runHalfHourlyNewsPipeline(
         if (gate.decision === 'published') {
           published++;
           newlyPublishedUrls.push(`${siteUrl}/news/${uniqueSlug}`);
+          const shouldNotify = isBreaking === 1 || published <= 2;
+
+          if (shouldNotify) {
+            await insertBroadcastNotification(env.DB, {
+              id: `ntf_${randomTokenHex(6)}`,
+              title: isBreaking ? `BREAKING: ${article.headline}` : article.headline,
+              body: article.summary,
+              targetUrl: `/news/${uniqueSlug}`,
+              language: 'en',
+              categorySlug: article.categorySlug,
+              isBreaking,
+            });
+          }
 
           let hiTitleForBill = '';
           let hiSummaryForBill = '';
@@ -743,6 +757,18 @@ export async function runHalfHourlyNewsPipeline(
                 .run();
 
               newlyPublishedUrls.push(`${siteUrl}/hi/news/${uniqueSlug}-hi`);
+
+              if (shouldNotify) {
+                await insertBroadcastNotification(env.DB, {
+                  id: `ntf_${randomTokenHex(6)}`,
+                  title: isBreaking ? `ब्रेकिंग: ${translation.headline}` : translation.headline,
+                  body: translation.summary,
+                  targetUrl: `/hi/news/${uniqueSlug}-hi`,
+                  language: 'hi',
+                  categorySlug: article.categorySlug,
+                  isBreaking,
+                });
+              }
             } catch (trErr) {
               console.error('Hindi translation skipped:', trErr);
             }

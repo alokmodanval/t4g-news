@@ -6,6 +6,7 @@ import type {
   EbookRecord,
   MacroIndicatorRecord,
   NewsSourceRecord,
+  NotificationRecord,
   NovelChapterRecord,
   NovelRecord,
   ParliamentBillRecord,
@@ -672,5 +673,222 @@ export function renderParliamentPageBody(params: {
         lang
       )}
     </section>
+  `;
+}
+
+export function renderSportsHubBody(params: {
+  articles: ArticleRecord[];
+  liveItems: LiveWireCardItem[];
+  activeSport?: string;
+  lang: SupportedLanguage;
+}): string {
+  const { articles, liveItems, activeSport = 'all', lang } = params;
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const sportTabs: Array<{ key: string; en: string; hi: string }> = [
+    { key: 'all', en: 'All India Sports', hi: 'सभी खेल' },
+    { key: 'cricket', en: 'Cricket & IPL', hi: 'क्रिकेट और IPL' },
+    { key: 'football', en: 'Football & ISL', hi: 'फुटबॉल और ISL' },
+    { key: 'olympics', en: 'Olympics, Athletics & Hockey', hi: 'ओलंपिक, हॉकी और एथलेटिक्स' },
+    { key: 'racquet-chess', en: 'Badminton, Tennis & Chess', hi: 'बैडमिंटन, टेनिस और शतरंज' },
+    { key: 'kabaddi', en: 'Kabaddi & Domestic', hi: 'कबड्डी और घरेलू खेल' },
+    { key: 'esports', en: 'Esports & Gaming', hi: 'ई-स्पोर्ट्स' },
+  ];
+
+  return `
+    <section style="margin:22px 0 40px;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+        <span class="breaking-pill"><span class="live-dot"></span> ${lang === 'hi' ? 'स्पोर्ट्स डेस्क' : 'SPORTS DESK'}</span>
+        <span style="font-size:13px;color:var(--text-muted);">${
+          lang === 'hi' ? 'क्रिकेट, ओलंपिक, फुटबॉल, हॉकी, शतरंज और ई-स्पोर्ट्स' : 'Cricket, IPL, Olympics, Football, Hockey, Chess & Esports'
+        }</span>
+      </div>
+      <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 8px;">${
+        lang === 'hi' ? 'भारतीय और विश्व खेल समाचार केंद्र' : 'T4G India & World Sports Hub'
+      }</h1>
+      <p style="color:var(--text-muted);margin:0 0 16px;">${
+        lang === 'hi'
+          ? 'टीम इंडिया, IPL, WPL, ISL, ओलंपिक, बैडमिंटन, शतरंज, कबड्डी और खेल जगत के हर बड़े अपडेट एक जगह।'
+          : 'Complete coverage of Indian cricket, IPL, ISL football, Olympics, badminton, chess, kabaddi, and domestic tournaments.'
+      }</p>
+
+      <div class="pill-row">
+        ${sportTabs
+          .map(
+            (t) =>
+              `<a class="pill-btn ${activeSport === t.key ? 'active' : ''}" href="${prefix}/sports${
+                t.key === 'all' ? '' : `?sport=${escapeHtml(t.key)}`
+              }">${escapeHtml(lang === 'hi' ? t.hi : t.en)}</a>`
+          )
+          .join('')}
+      </div>
+
+      ${
+        articles.length
+          ? `<div class="section-head"><h2>${
+              lang === 'hi' ? 'T4G स्पोर्ट्स विशेष रिपोर्ट' : 'T4G Sports Coverage'
+            }</h2></div><div class="grid-cards">${articles.map((a) => renderArticleCard(a, lang)).join('')}</div>`
+          : ''
+      }
+
+      ${renderLiveWireCardsHtml(
+        liveItems,
+        lang === 'hi' ? 'लाइव खेल समाचार वायर' : 'Live Sports Wire',
+        lang
+      )}
+    </section>
+  `;
+}
+
+export function renderNotificationsCenterBody(params: {
+  notifications: NotificationRecord[];
+  categories: CategoryRecord[];
+  lang: SupportedLanguage;
+}): string {
+  const { notifications, lang } = params;
+  const topics = [
+    { slug: 'breaking', en: 'Breaking News', hi: 'ब्रेकिंग न्यूज़' },
+    { slug: 'india', en: 'India National', hi: 'भारत समाचार' },
+    { slug: 'sports', en: 'Cricket & Sports', hi: 'क्रिकेट और खेल' },
+    { slug: 'politics', en: 'Parliament & Bills', hi: 'संसद और विधेयक' },
+    { slug: 'artificial-intelligence', en: 'AI & Technology', hi: 'एआई और टेक्नोलॉजी' },
+    { slug: 'economy', en: 'Economy, RBI & Markets', hi: 'अर्थव्यवस्था और बाज़ार' },
+    { slug: 'career-and-jobs', en: 'Jobs & Student Exams', hi: 'नौकरियां और परीक्षाएं' },
+  ];
+
+  return `
+    <section style="margin:22px 0 40px;">
+      <h1 style="font-family:var(--font-serif);font-size:clamp(26px,3.5vw,36px);margin:0 0 8px;">${
+        lang === 'hi' ? 'ब्रेकिंग और मुख्य समाचार अलर्ट (Notifications)' : 'Breaking & Main News Notifications'
+      }</h1>
+      <p style="color:var(--text-muted);margin:0 0 18px;">${
+        lang === 'hi'
+          ? 'ताज़ा और मुख्य खबरों की तुरंत सूचना पाने के लिए नोटिफिकेशन चालू करें और अपने पसंदीदा विषय चुनें।'
+          : 'Turn on browser & mobile PWA alerts so you receive instant notifications for major breaking stories.'
+      }</p>
+
+      <div class="callout" style="margin-bottom:24px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+          <div>
+            <strong style="font-size:17px;">${lang === 'hi' ? 'लाइव अलर्ट स्थिति:' : 'Live Alert Status:'}</strong>
+            <span id="notif-page-status" class="badge" style="margin-left:8px;">Checking...</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" type="button" id="notif-page-enable-btn">${
+              lang === 'hi' ? 'नोटिफिकेशन चालू करें 🔔' : 'Enable Notifications 🔔'
+            }</button>
+            <button class="btn btn-sm" type="button" id="notif-page-test-btn">${
+              lang === 'hi' ? 'टेस्ट अलर्ट भेजें' : 'Send Test Alert'
+            }</button>
+            <button class="btn btn-sm" type="button" id="notif-page-disable-btn" style="display:none;">${
+              lang === 'hi' ? 'बंद करें' : 'Turn Off'
+            }</button>
+          </div>
+        </div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px;">${
+          lang === 'hi' ? 'किन विषयों की सूचनाएं चाहिए:' : 'Alert Topics:'
+        }</div>
+        <div class="pill-row" id="notif-page-topics">
+          ${topics
+            .map(
+              (t) =>
+                `<button type="button" class="pill-btn" data-notif-topic="${escapeHtml(t.slug)}">${escapeHtml(
+                  lang === 'hi' ? t.hi : t.en
+                )}</button>`
+            )
+            .join('')}
+        </div>
+        <div id="notif-page-msg" style="font-size:13px;color:var(--text-muted);"></div>
+      </div>
+
+      <div class="section-head">
+        <h2>${lang === 'hi' ? 'हाल की मुख्य समाचार सूचनाएं' : 'Recent Main News Alerts'}</h2>
+        <span class="badge">${notifications.length}</span>
+      </div>
+      ${
+        notifications.length
+          ? `<div style="display:grid;gap:12px;">
+              ${notifications
+                .map(
+                  (n) => `<a href="${escapeHtml(n.target_url || '/')}" class="card" style="padding:14px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                      <span class="card-cat">${n.is_breaking ? (lang === 'hi' ? 'ब्रेकिंग अलर्ट' : 'BREAKING ALERT') : escapeHtml(n.category_slug || 'TOP NEWS')}</span>
+                      <span style="font-size:12px;color:var(--text-muted);">${formatDisplayDate(n.created_at, lang)}</span>
+                    </div>
+                    <strong style="font-family:var(--font-serif);font-size:18px;line-height:1.3;">${escapeHtml(n.title)}</strong>
+                    <p style="margin:6px 0 0;font-size:13.5px;color:var(--text-muted);">${escapeHtml(n.body)}</p>
+                  </a>`
+                )
+                .join('')}
+            </div>`
+          : `<div class="empty-state">${
+              lang === 'hi' ? 'ताज़ा मुख्य समाचार अलर्ट जल्द ही यहां दिखेंगे।' : 'Main breaking news alerts will appear here as stories are published.'
+            }</div>`
+      }
+    </section>
+
+    <script>
+      (function(){
+        const KEY_ENABLED = 't4g_notif_enabled';
+        const KEY_TOPICS = 't4g_notif_topics';
+        const defaultTopics = ['breaking', 'india', 'sports', 'politics', 'artificial-intelligence'];
+        let selected = new Set(JSON.parse(localStorage.getItem(KEY_TOPICS) || JSON.stringify(defaultTopics)));
+
+        const statusEl = document.getElementById('notif-page-status');
+        const msgEl = document.getElementById('notif-page-msg');
+        const enableBtn = document.getElementById('notif-page-enable-btn');
+        const disableBtn = document.getElementById('notif-page-disable-btn');
+
+        function renderState() {
+          const supported = 'Notification' in window;
+          const perm = supported ? Notification.permission : 'unsupported';
+          const enabled = localStorage.getItem(KEY_ENABLED) === 'true' && perm === 'granted';
+          if (statusEl) {
+            statusEl.textContent = !supported ? 'Unsupported' : perm === 'denied' ? 'Blocked in Browser' : enabled ? 'Active ✓' : 'Off';
+          }
+          if (enableBtn) enableBtn.style.display = enabled ? 'none' : 'inline-flex';
+          if (disableBtn) disableBtn.style.display = enabled ? 'inline-flex' : 'none';
+        }
+        renderState();
+
+        document.querySelectorAll('[data-notif-topic]').forEach(btn => {
+          const slug = btn.dataset.notifTopic;
+          if (selected.has(slug)) btn.classList.add('active');
+          btn.addEventListener('click', () => {
+            if (selected.has(slug)) selected.delete(slug);
+            else selected.add(slug);
+            btn.classList.toggle('active');
+            localStorage.setItem(KEY_TOPICS, JSON.stringify(Array.from(selected)));
+            if (window.t4gSyncNotifSubscription) window.t4gSyncNotifSubscription();
+            if (msgEl) msgEl.textContent = '${lang === 'hi' ? 'अलर्ट विषय सहेजे गए।' : 'Alert topics updated.'}';
+          });
+        });
+
+        enableBtn?.addEventListener('click', async () => {
+          if (window.t4gEnableNotifications) {
+            const ok = await window.t4gEnableNotifications('${lang}');
+            if (msgEl) msgEl.textContent = ok
+              ? '${lang === 'hi' ? 'लाइव समाचार नोटिफिकेशन चालू हो गए हैं!' : 'Live news notifications enabled!'}'
+              : '${lang === 'hi' ? 'कृपया ब्राउज़र सेटिंग्स से नोटिफिकेशन अनुमति दें।' : 'Please allow notifications in your browser permissions.'}';
+            renderState();
+          }
+        });
+
+        disableBtn?.addEventListener('click', async () => {
+          localStorage.setItem(KEY_ENABLED, 'false');
+          if (msgEl) msgEl.textContent = '${lang === 'hi' ? 'नोटिफिकेशन बंद कर दिए गए हैं।' : 'Notifications turned off.'}';
+          renderState();
+        });
+
+        document.getElementById('notif-page-test-btn')?.addEventListener('click', async () => {
+          if (window.t4gShowSystemNotification) {
+            await window.t4gShowSystemNotification(
+              '${lang === 'hi' ? 'T4G न्यूज़ अलर्ट सक्रिय हैं' : 'T4G News Alerts Active'}',
+              '${lang === 'hi' ? 'अब आपको मुख्य और ब्रेकिंग समाचारों की तुरंत सूचना मिलेगी।' : 'You will receive alerts for major breaking & top stories.'}',
+              '${lang === 'hi' ? '/hi/live' : '/live'}'
+            );
+          }
+        });
+      })();
+    </script>
   `;
 }

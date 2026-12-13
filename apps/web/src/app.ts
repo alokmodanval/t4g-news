@@ -22,11 +22,14 @@ import {
   getParliamentArticles,
   getParliamentBills,
   getPublishedArticles,
+  getRecentNotifications,
   getRetentionStats,
   getStateBySlug,
   logAuditAction,
   pruneOldNewsData,
+  savePushSubscription,
   searchArticlesFTS,
+  disablePushSubscription,
 } from '@t4g/database';
 import { fetchLiveGoogleNewsWire } from '@t4g/news-ingestion';
 import {
@@ -66,10 +69,12 @@ import {
   renderListingPageBody,
   renderLiveWireBody,
   renderMacroPulseBar,
+  renderNotificationsCenterBody,
   renderNovelChapterBody,
   renderParliamentPageBody,
   renderSavedAndPreferencesBody,
   renderSourcesRegistryBody,
+  renderSportsHubBody,
   renderStateOrCityPageBody,
   renderStatesDirectoryBody,
 } from '@t4g/ui';
@@ -184,7 +189,8 @@ app.get('/sitemap-categories.xml', async (c) => {
 app.get('/sitemap-pages.xml', (c) => {
   const siteUrl = c.env.SITE_URL || BRAND.siteUrl;
   const staticPaths = [
-    '/', '/hi', '/live', '/hi/live', '/states', '/hi/states', '/parliament', '/hi/parliament',
+    '/', '/hi', '/live', '/hi/live', '/sports', '/hi/sports', '/notifications', '/hi/notifications',
+    '/states', '/hi/states', '/parliament', '/hi/parliament',
     '/latest', '/hi/latest', '/trending', '/hi/trending',
     '/briefing', '/explainers', '/fact-checks',
     '/ebooks', '/novels', '/sources', '/about', '/contact', '/editorial-policy', '/corrections-policy',
@@ -725,6 +731,144 @@ async function renderParliamentRoute(c: any, lang: SupportedLanguage) {
 app.get('/parliament', (c) => renderParliamentRoute(c, 'en'));
 app.get('/hi/parliament', (c) => renderParliamentRoute(c, 'hi'));
 
+// Sports Hub (India Cricket, IPL, Football, Olympics, Kabaddi, Hockey, Chess & Esports)
+const SPORTS_WIRE_CONFIG: Record<string, { qEn: string; qHi: string; fallbackEn: string; keywords: string[] }> = {
+  all: {
+    qEn: 'India cricket IPL BCCI Olympics football hockey badminton chess kabaddi sports news',
+    qHi: 'भारत क्रिकेट IPL खेल समाचार हॉकी बैडमिंटन ओलंपिक',
+    fallbackEn: 'https://www.thehindu.com/sport/feeder/default.rss',
+    keywords: [],
+  },
+  cricket: {
+    qEn: 'India cricket team BCCI IPL WPL Test ODI T20 match score',
+    qHi: 'भारतीय क्रिकेट टीम BCCI IPL मैच स्कोर',
+    fallbackEn: 'https://www.thehindu.com/sport/cricket/feeder/default.rss',
+    keywords: ['cricket', 'ipl', 'bcci', 'wpl', 'test', 't20', 'odi', 'kohli', 'rohit', 'bumrah', 'क्रिकेट', 'आईपीएल'],
+  },
+  football: {
+    qEn: 'India football ISL AIFF Indian Super League Durand Cup Sunil Chhetri',
+    qHi: 'भारतीय फुटबॉल ISL AIFF मैच समाचार',
+    fallbackEn: 'https://www.thehindu.com/sport/football/feeder/default.rss',
+    keywords: ['football', 'isl', 'fifa', 'aiff', 'goal', 'soccer', 'फुटबॉल'],
+  },
+  olympics: {
+    qEn: 'India Olympics athletics Neeraj Chopra badminton PV Sindhu hockey wrestling shooting chess Gukesh',
+    qHi: 'भारत ओलंपिक एथलेटिक्स नीरज चोपड़ा बैडमिंटन हॉकी शतरंज',
+    fallbackEn: 'https://www.thehindu.com/sport/feeder/default.rss',
+    keywords: ['olympic', 'athletics', 'neeraj', 'badminton', 'sindhu', 'hockey', 'chess', 'gukesh', 'shooting', 'wrestling', 'ओलंपिक', 'बैडमिंटन', 'हॉकी', 'शतरंज'],
+  },
+  kabaddi: {
+    qEn: 'Pro Kabaddi PKL kho kho national games India traditional sports',
+    qHi: 'प्रो कबड्डी PKL राष्ट्रीय खेल भारत',
+    fallbackEn: 'https://www.thehindu.com/sport/feeder/default.rss',
+    keywords: ['kabaddi', 'pkl', 'kho kho', 'national games', 'कबड्डी'],
+  },
+  'racquet-chess': {
+    qEn: 'India badminton PV Sindhu Lakshya Sen Satwik Chirag tennis Rohan Bopanna chess Gukesh Praggnanandhaa',
+    qHi: 'भारत बैडमिंटन पीवी सिंधु लक्ष्य सेन टेनिस शतरंज गुकेश प्रज्ञानंद',
+    fallbackEn: 'https://www.thehindu.com/sport/feeder/default.rss',
+    keywords: ['badminton', 'tennis', 'chess', 'sindhu', 'lakshya', 'gukesh', 'praggnanandhaa', 'bopanna', 'satwik', 'बैडमिंटन', 'टेनिस', 'शतरंज', 'गुकेश'],
+  },
+  esports: {
+    qEn: 'India esports BGMI Valorant Asian Games gaming tournament',
+    qHi: 'भारत ई-स्पोर्ट्स गेमिंग BGMI टूर्नामेंट',
+    fallbackEn: 'https://www.ign.com/rss/articles/feed',
+    keywords: ['esports', 'bgmi', 'valorant', 'gaming', 'ea sports', 'ई-स्पोर्ट्स', 'गेमिंग'],
+  },
+};
+
+async function renderSportsRoute(c: any, lang: SupportedLanguage) {
+  const sportParam = (c.req.query('sport') || 'all').toLowerCase();
+  const activeSport = SPORTS_WIRE_CONFIG[sportParam] ? sportParam : 'all';
+  const cfg = SPORTS_WIRE_CONFIG[activeSport]!;
+  const slugs = activeSport === 'esports' ? ['sports', 'gaming'] : ['sports'];
+
+  const [categories, rawArticles, liveItems] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getPublishedArticles(c.env.DB, { language: lang, categorySlugs: slugs, limit: 30 }),
+    fetchLiveGoogleNewsWire(
+      lang === 'hi' ? cfg.qHi : cfg.qEn,
+      lang,
+      12,
+      c.env.CACHE,
+      lang === 'hi' ? 'https://feeds.bbci.co.uk/hindi/rss.xml' : cfg.fallbackEn
+    ),
+  ]);
+
+  const filteredArticles =
+    cfg.keywords.length === 0
+      ? rawArticles.slice(0, 18)
+      : rawArticles
+          .filter((a) => {
+            const hay = `${a.headline} ${a.summary} ${a.category_slug || ''}`.toLowerCase();
+            return cfg.keywords.some((kw) => hay.includes(kw));
+          })
+          .slice(0, 18);
+
+  const prefix = lang === 'hi' ? '/hi' : '';
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `भारत खेल हब — क्रिकेट, IPL, ओलंपिक व लाइव स्कोर | ${BRAND.name}` : `India Sports Hub — Cricket, IPL, Football & Olympics | ${BRAND.name}`,
+      description: 'Live Indian sports news coverage: Cricket, BCCI, IPL, Indian Football (ISL), Hockey, Badminton, Chess, Olympics & Kabaddi.',
+      canonicalPath: `${prefix}/sports`,
+      alternateEnPath: '/sports',
+      alternateHiPath: '/hi/sports',
+      switchLangUrl: lang === 'hi' ? '/sports' : '/hi/sports',
+      language: lang,
+      categories,
+      bodyHtml: renderSportsHubBody({
+        articles: filteredArticles.length ? filteredArticles : rawArticles.slice(0, 12),
+        liveItems,
+        activeSport,
+        lang,
+      }),
+    })
+  );
+}
+
+app.get('/sports', (c) => renderSportsRoute(c, 'en'));
+app.get('/hi/sports', (c) => renderSportsRoute(c, 'hi'));
+
+async function renderNotificationsRoute(c: any, lang: SupportedLanguage) {
+  const [categories, dbNotifs, fallbackArticles] = await Promise.all([
+    getActiveCategories(c.env.DB),
+    getRecentNotifications(c.env.DB, { language: lang, limit: 25 }),
+    getPublishedArticles(c.env.DB, { language: lang, limit: 12 }),
+  ]);
+
+  const prefix = lang === 'hi' ? '/hi' : '';
+  const notifications = dbNotifs.length
+    ? dbNotifs
+    : fallbackArticles.map((a) => ({
+        id: `art_${a.id}`,
+        title: a.headline,
+        body: a.summary,
+        target_url: `${prefix}/news/${a.slug}`,
+        language: a.language,
+        category_slug: a.category_slug || 'national',
+        is_breaking: a.is_breaking,
+        is_read: 0,
+        created_at: a.published_at || a.updated_at,
+      }));
+
+  return c.html(
+    renderLayout({
+      title: lang === 'hi' ? `ब्रेकिंग न्यूज़ नोटिफिकेशन व अलर्ट्स | ${BRAND.name}` : `Breaking News Notifications & Alerts | ${BRAND.name}`,
+      description: 'Turn on T4G News instant alerts for breaking news, India cricket & sports, Parliament updates, and state news.',
+      canonicalPath: `${prefix}/notifications`,
+      alternateEnPath: '/notifications',
+      alternateHiPath: '/hi/notifications',
+      switchLangUrl: lang === 'hi' ? '/notifications' : '/hi/notifications',
+      language: lang,
+      categories,
+      bodyHtml: renderNotificationsCenterBody({ notifications, categories, lang }),
+    })
+  );
+}
+
+app.get('/notifications', (c) => renderNotificationsRoute(c, 'en'));
+app.get('/hi/notifications', (c) => renderNotificationsRoute(c, 'hi'));
+
 const sectionRoutes: Array<{ path: string; titleEn: string; titleHi: string; opts: Parameters<typeof getPublishedArticles>[1] }> = [
   { path: '/latest', titleEn: 'Latest News', titleHi: 'ताज़ा खबरें', opts: { orderBy: 'latest' } },
   { path: '/trending', titleEn: 'Trending News', titleHi: 'ट्रेंडिंग न्यूज़', opts: { orderBy: 'trending' } },
@@ -1132,6 +1276,83 @@ app.post('/api/articles/:id/corrections', async (c) => {
   )
     .bind(`cor_${randomTokenHex(6)}`, articleId, body.reporter_email || null, body.issue_description.slice(0, 2000))
     .run();
+  return c.json({ ok: true });
+});
+
+// Notification Alerts & Push Subscription APIs
+app.get('/api/notifications/vapid-key', (c) => {
+  return c.json({ publicKey: c.env.VAPID_PUBLIC_KEY || null });
+});
+
+app.get('/api/notifications', async (c) => {
+  const langParam = c.req.query('lang');
+  const lang: SupportedLanguage | undefined = langParam === 'hi' ? 'hi' : langParam === 'en' ? 'en' : undefined;
+  const limit = Math.min(30, Math.max(1, parseInt(c.req.query('limit') || '12', 10) || 12));
+  const topicsRaw = (c.req.query('topics') || '').trim();
+  const topics = topicsRaw
+    ? topicsRaw
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+
+  let rows = await getRecentNotifications(c.env.DB, { language: lang, limit: 30 });
+  if (!rows.length) {
+    const articles = await getPublishedArticles(c.env.DB, { language: lang || 'en', limit: 15 });
+    const prefix = lang === 'hi' ? '/hi' : '';
+    rows = articles.map((a) => ({
+      id: `art_${a.id}`,
+      title: a.headline,
+      body: a.summary,
+      target_url: `${prefix}/news/${a.slug}`,
+      language: a.language,
+      category_slug: a.category_slug || 'national',
+      is_breaking: a.is_breaking,
+      is_read: 0,
+      created_at: a.published_at || a.updated_at,
+    }));
+  }
+
+  const filtered =
+    topics.length > 0
+      ? rows.filter((n) => (topics.includes('breaking') && n.is_breaking === 1) || topics.includes(n.category_slug))
+      : rows;
+
+  return c.json({ notifications: (filtered.length ? filtered : rows).slice(0, limit) });
+});
+
+app.post('/api/notifications/subscribe', async (c) => {
+  const body = await c.req.json<{
+    subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+    language?: string;
+    topics?: string[];
+  }>();
+  const endpoint = (body.subscription?.endpoint || '').trim();
+  if (!endpoint || (!endpoint.startsWith('https://') && !endpoint.startsWith('local://'))) {
+    return c.json({ error: 'Valid subscription endpoint is required' }, 400);
+  }
+  const lang: SupportedLanguage = body.language === 'hi' ? 'hi' : 'en';
+  const topics = Array.isArray(body.topics) && body.topics.length ? body.topics.slice(0, 12) : ['breaking', 'national', 'sports'];
+  const id = `sub_${await sha256Hex(endpoint)}`.slice(0, 48);
+
+  await savePushSubscription(c.env.DB, {
+    id,
+    endpoint,
+    p256dh: body.subscription?.keys?.p256dh || undefined,
+    auth: body.subscription?.keys?.auth || undefined,
+    language: lang,
+    topics,
+    userAgent: c.req.header('User-Agent')?.slice(0, 200) || undefined,
+  });
+
+  return c.json({ ok: true, id, language: lang, topics });
+});
+
+app.post('/api/notifications/unsubscribe', async (c) => {
+  const body = await c.req.json<{ endpoint?: string }>();
+  const endpoint = (body.endpoint || '').trim();
+  if (!endpoint) return c.json({ error: 'Endpoint required' }, 400);
+  await disablePushSubscription(c.env.DB, endpoint);
   return c.json({ ok: true });
 });
 

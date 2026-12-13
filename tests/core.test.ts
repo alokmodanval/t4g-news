@@ -12,8 +12,10 @@ import {
   renderLayout,
   renderLiveWireBody,
   renderMacroPulseBar,
+  renderNotificationsCenterBody,
   renderParliamentPageBody,
   renderSavedAndPreferencesBody,
+  renderSportsHubBody,
   renderStatesDirectoryBody,
 } from '@t4g/ui';
 
@@ -308,5 +310,61 @@ describe('States, Cities, Parliament & Category Starvation Priority', () => {
     const parlHtml = renderParliamentPageBody({ articles: [], bills: [], liveItems: [], lang: 'hi' });
     expect(parlHtml).toContain('लोकसभा');
     expect(parlHtml).toContain('राज्यसभा');
+  });
+});
+
+describe('Sports Hub & News Notifications Center', () => {
+  it('renders Sports Hub tabs, live wire cards, and Hindi/English routes', () => {
+    const sportsHtml = renderSportsHubBody({
+      articles: [],
+      liveItems: [
+        {
+          title: 'India clinches thrilling T20 series win in Mumbai',
+          summary: 'India won the final T20 international in Mumbai with strong bowling.',
+          url: 'https://www.thehindu.com/sport/cricket/sample',
+          publishedAt: new Date().toISOString(),
+          sourceName: 'The Hindu',
+        },
+      ],
+      activeSport: 'cricket',
+      lang: 'hi',
+    });
+    expect(sportsHtml).toContain('/hi/sports?sport=cricket');
+    expect(sportsHtml).toContain('India clinches thrilling T20 series win in Mumbai');
+    expect(sportsHtml).toContain('लाइव खेल समाचार वायर');
+  });
+
+  it('renders Notification Bell in layout and Notifications Center opt-in UI', () => {
+    const layoutHtml = renderLayout({
+      title: 'Test',
+      description: 'Test',
+      canonicalPath: '/',
+      language: 'en',
+      categories: [],
+      bodyHtml: renderNotificationsCenterBody({
+        notifications: [
+          {
+            id: 'notif-1',
+            title: 'Breaking: Cabinet approves new rail corridor',
+            body: 'Key infrastructure corridor cleared today.',
+            target_url: '/news/cabinet-rail-corridor',
+            language: 'en',
+            category_slug: 'national',
+            is_breaking: 1,
+            is_read: 0,
+            created_at: new Date().toISOString(),
+          },
+        ],
+        categories: [],
+        lang: 'en',
+      }),
+    });
+    expect(layoutHtml).toContain('id="notif-bell-btn-mob"');
+    expect(layoutHtml).toContain('id="notif-bell-btn-desk"');
+    expect(layoutHtml).toContain('id="notif-panel"');
+    expect(layoutHtml).toContain('t4gEnableNotifications');
+    expect(layoutHtml).toContain('t4gShowSystemNotification');
+    expect(layoutHtml).toContain('id="notif-page-enable-btn"');
+    expect(layoutHtml).toContain('Breaking: Cabinet approves new rail corridor');
   });
 });

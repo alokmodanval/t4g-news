@@ -1,4 +1,4 @@
-const CACHE_NAME = 't4g-news-static-v1';
+const CACHE_NAME = 't4g-news-static-v2';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', (event) => {
@@ -25,4 +25,55 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request).catch(() => caches.match(OFFLINE_URL))
     );
   }
+});
+
+// Background Web Push notification handler
+self.addEventListener('push', (event) => {
+  let payload = { title: 'T4G News', body: 'New verified update published.', url: '/' };
+  try {
+    if (event.data) payload = Object.assign(payload, event.data.json());
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'T4G News', {
+      body: payload.body || '',
+      icon: '/og-default.svg',
+      badge: '/og-default.svg',
+      tag: payload.url || 't4g-news-alert',
+      data: { url: payload.url || '/' },
+    })
+  );
+});
+
+// Foreground / active-client notification trigger
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
+    const p = event.data.payload || {};
+    event.waitUntil(
+      self.registration.showNotification(p.title || 'T4G News', {
+        body: p.body || '',
+        icon: '/og-default.svg',
+        badge: '/og-default.svg',
+        tag: p.tag || p.url || 't4g-news-alert',
+        data: { url: p.url || '/' },
+      })
+    );
+  }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsArr) => {
+      for (const client of clientsArr) {
+        if ('focus' in client) {
+          client.navigate(targetUrl).catch(() => {});
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(targetUrl);
+    })
+  );
 });

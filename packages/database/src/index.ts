@@ -7,6 +7,7 @@ import type {
   NovelChapterRecord,
   NovelRecord,
   MacroIndicatorRecord,
+  NotificationRecord,
   ParliamentBillRecord,
   StateRecord,
   SupportedLanguage,
@@ -437,6 +438,11 @@ export async function pruneOldNewsData(db: D1Database, retentionDays = 7): Promi
     .bind(days)
     .run();
   const sesDel = await db.prepare("DELETE FROM user_sessions WHERE expires_at <= datetime('now')").run();
+  await db
+    .prepare("DELETE FROM notifications WHERE user_id IS NULL AND created_at < datetime('now', '-' || ? || ' days')")
+    .bind(days)
+    .run()
+    .catch(() => {});
 
   return {
     retentionDays: days,
@@ -663,6 +669,110 @@ export async function upsertParliamentBill(
   } catch {
     // Non-fatal if migration hasn't run yet in unit tests
   }
+}
+
+export async function insertBroadcastNotification(
+  db: D1Database,
+  params: {
+    id: string;
+    title: string;
+    body: string;
+    targetUrl: string;
+    language: SupportedLanguage;
+    categorySlug: string;
+    isBreaking: number;
+  }
+): Promise<void> {
+  try {
+    const existing = await db
+      .prepare('SELECT id FROM notifications WHERE user_id IS NULL AND target_url = ? LIMIT 1')
+      .bind(params.targetUrl)
+      .first<{ id: string }>();
+    if (existing) return;
+
+    await db
+      .prepare(
+        `INSERT INTO notifications (id, user_id, title, body, target_url, language, category_slug, is_breaking)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        params.id,
+        params.title.slice(0, 180),
+        params.body.slice(0, 260),
+        params.targetUrl,
+        params.language,
+        params.categorySlug,
+        params.isBreaking ? 1 : 0
+      )
+      .run();
+  } catch {
+    // Non-fatal if migration 0009 not yet applied
+  }
+}
+
+export async function getRecentNotifications(
+  db: D1Database,
+  options: { language?: SupportedLanguage; limit?: number } = {}
+): Promise<NotificationRecord[]> {
+  try {
+    const lang = options.language === 'hi' ? 'hi' : 'en';
+    const limit = Math.min(40, Math.max(1, options.limit ?? 15));
+    const { results } = await db
+      .prepare(
+        `SELECT * FROM notifications
+         WHERE user_id IS NULL AND language = ?
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .bind(lang, limit)
+      .all<NotificationRecord>();
+    return results ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function savePushSubscription(
+  db: D1Database,
+  sub: {
+    id: string;
+    endpoint: string;
+    p256dh?: string;
+    auth?: string;
+    language?: SupportedLanguage;
+    topics?: string[];
+    userAgent?: string;
+  }
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, language, topics_json, user_agent, is_active, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
+       ON CONFLICT(endpoint) DO UPDATE SET
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         language = excluded.language,
+         topics_json = excluded.topics_json,
+         is_active = 1,
+         updated_at = datetime('now')`
+    )
+    .bind(
+      sub.id,
+      sub.endpoint.slice(0, 500),
+      (sub.p256dh || '').slice(0, 300),
+      (sub.auth || '').slice(0, 120),
+      sub.language === 'hi' ? 'hi' : 'en',
+      JSON.stringify((sub.topics ?? ['breaking', 'india', 'sports', 'parliament', 'artificial-intelligence']).slice(0, 15)),
+      (sub.userAgent || '').slice(0, 240)
+    )
+    .run();
+}
+
+export async function disablePushSubscription(db: D1Database, endpoint: string): Promise<void> {
+  await db
+    .prepare("UPDATE push_subscriptions SET is_active = 0, updated_at = datetime('now') WHERE endpoint = ?")
+    .bind(endpoint.slice(0, 500))
+    .run();
 }
 
 export async function getAuthorBySlug(db: D1Database, slug: string) {

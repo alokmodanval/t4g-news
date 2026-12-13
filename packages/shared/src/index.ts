@@ -61,6 +61,8 @@ export interface Env {
   ALERT_WEBHOOK_URL?: string;
   CF_WEB_ANALYTICS_TOKEN?: string;
   GSC_SITE_VERIFICATION?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
 }
 
 export interface CategoryRecord {
@@ -149,6 +151,19 @@ export interface CityRecord {
   name_hi: string;
   is_capital: number;
   is_active: number;
+}
+
+export interface NotificationRecord {
+  id: string;
+  user_id?: string | null;
+  title: string;
+  body: string;
+  target_url: string | null;
+  language: SupportedLanguage;
+  category_slug: string;
+  is_breaking: number;
+  is_read: number;
+  created_at: string;
 }
 
 export interface ParliamentBillRecord {

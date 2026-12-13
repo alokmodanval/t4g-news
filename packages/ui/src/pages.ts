@@ -139,18 +139,25 @@ export function renderHomePageBody(params: {
   return `
     ${heroSection}
 
-    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:0 0 28px;">
+    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:0 0 28px;">
       <a href="${prefix}/states" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
         <div>
-          <div class="card-cat">${lang === 'hi' ? 'सभी 36 राज्य और 165+ शहर' : 'All 36 States & 165+ Cities'}</div>
-          <div style="font-family:var(--font-serif);font-size:18px;font-weight:700;">${lang === 'hi' ? 'अपने राज्य और शहर की खबरें देखें' : 'India States & City News Hub'}</div>
+          <div class="card-cat">${lang === 'hi' ? 'सभी 36 राज्य और 180+ शहर' : 'All 36 States & 180+ Cities'}</div>
+          <div style="font-family:var(--font-serif);font-size:17.5px;font-weight:700;">${lang === 'hi' ? 'अपने राज्य और शहर की खबरें' : 'India States & Cities Hub'}</div>
+        </div>
+        <span class="btn btn-primary btn-sm">&rarr;</span>
+      </a>
+      <a href="${prefix}/sports" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+          <div class="card-cat">${lang === 'hi' ? 'क्रिकेट • ओलंपिक • फुटबॉल • IPL' : 'Cricket • Olympics • Football • Chess'}</div>
+          <div style="font-family:var(--font-serif);font-size:17.5px;font-weight:700;">${lang === 'hi' ? 'भारत और विश्व खेल समाचार' : 'India Sports News Hub'}</div>
         </div>
         <span class="btn btn-primary btn-sm">&rarr;</span>
       </a>
       <a href="${prefix}/parliament" class="card" style="padding:16px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;">
         <div>
           <div class="card-cat">${lang === 'hi' ? 'लोकसभा • राज्यसभा • विधेयक' : 'Lok Sabha • Rajya Sabha • Bills'}</div>
-          <div style="font-family:var(--font-serif);font-size:18px;font-weight:700;">${lang === 'hi' ? 'संसद कार्यवाही और नए कानून ट्रैकर' : 'Parliament & Bills Live Tracker'}</div>
+          <div style="font-family:var(--font-serif);font-size:17.5px;font-weight:700;">${lang === 'hi' ? 'संसद कार्यवाही और नए कानून' : 'Parliament & Bills Tracker'}</div>
         </div>
         <span class="btn btn-accent btn-sm">&rarr;</span>
       </a>

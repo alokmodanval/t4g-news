@@ -93,12 +93,26 @@ img { max-width: 100%; height: auto; display: block; }
 
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  min-width: 36px; height: 36px; padding: 0 10px;
+  min-width: 36px; height: 36px; padding: 0 10px; position: relative;
   border-radius: var(--radius); border: 1px solid var(--border);
   background: var(--surface-elevated); color: var(--text);
   font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .icon-btn:hover { background: var(--surface); }
+.notif-badge {
+  position: absolute; top: -5px; right: -5px;
+  min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700;
+  display: none; align-items: center; justify-content: center; line-height: 1;
+}
+.notif-panel {
+  display: none; position: fixed; right: 12px; top: 62px; z-index: 95;
+  width: min(370px, calc(100vw - 24px)); max-height: 78vh; overflow-y: auto;
+  background: var(--surface-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px;
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.25);
+}
+.notif-panel.open { display: block; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
